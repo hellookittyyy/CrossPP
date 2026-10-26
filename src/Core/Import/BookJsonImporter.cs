@@ -13,10 +13,16 @@ public static class BookJsonImporter
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
 
-    public static ImportResult<BookDto> Load(string path)
+    public static ImportResult<BookDto> Load(string path, Action<string>? onSkipped = null)
     {
         var items = new List<BookDto>();
         var errors = new List<string>();
+
+        void Skip(string reason)
+        {
+            errors.Add(reason);
+            onSkipped?.Invoke(reason);      // звіт про пропущений рядок у момент пропуску
+        }
 
         string json = File.ReadAllText(path, Encoding.UTF8);
 
@@ -27,7 +33,7 @@ public static class BookJsonImporter
         }
         catch (JsonException ex)
         {
-            errors.Add($"рядок {ex.LineNumber + 1}: файл не є коректним JSON");
+            Skip($"рядок {ex.LineNumber + 1}: файл не є коректним JSON");
             return new ImportResult<BookDto>(items, errors);
         }
 
@@ -35,7 +41,7 @@ public static class BookJsonImporter
         {
             if (document.RootElement.ValueKind != JsonValueKind.Array)
             {
-                errors.Add("корінь JSON має бути масивом [ ... ]");
+                Skip("корінь JSON має бути масивом [ ... ]");
                 return new ImportResult<BookDto>(items, errors);
             }
 
@@ -49,7 +55,7 @@ public static class BookJsonImporter
                         items.Add(ok.Value);
                         break;
                     case ParseFailed failed:
-                        errors.Add($"елемент {number}: {failed.Reason}");
+                        Skip($"елемент {number}: {failed.Reason}");
                         break;
                 }
             }

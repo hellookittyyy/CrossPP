@@ -14,11 +14,17 @@ public static class LibraryCsvImporter
 {
     private const char Separator = ';';
 
-    public static LibraryImportResult Load(string path)
+    public static LibraryImportResult Load(string path, Action<string>? onSkipped = null)
     {
         var books = new List<BookDto>();
         var readers = new List<ReaderDto>();
         var errors = new List<string>();
+
+        void Skip(string reason)
+        {
+            errors.Add(reason);
+            onSkipped?.Invoke(reason);      // звіт про пропущений рядок у момент пропуску
+        }
 
         string[] lines = File.ReadAllLines(path, Encoding.UTF8);
 
@@ -39,7 +45,7 @@ public static class LibraryCsvImporter
                     readers.Add(reader.Value);
                     break;
                 case ParseFailed failed:
-                    errors.Add($"рядок {number}: {failed.Reason}");
+                    Skip($"рядок {number}: {failed.Reason}");
                     break;
             }
         }

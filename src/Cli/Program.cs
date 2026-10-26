@@ -1,9 +1,11 @@
 using System.Text;
 using Cli;
+using Cli.Notifications;
 using Core;
 using Core.Abstractions;
 using Core.Domain;
 using Core.Dto;
+using Core.Events;
 using Core.Import;
 using Core.Services;
 using Core.Storage;
@@ -19,6 +21,12 @@ if (args.Contains("--env"))
 if (args.Contains("--domain"))
 {
     RunDomainScenarios();
+    return 0;
+}
+
+if (args.Contains("--events"))
+{
+    RunEventScenarios(args);
     return 0;
 }
 
@@ -66,6 +74,167 @@ if (mixed || hasDataFile || args.Contains("--import"))
 RunStoreScenarios(args);
 return 0;
 
+static void RunEventScenarios(string[] args)
+{
+    Console.WriteLine("╔══════════════════════════════════════════════════════════╗");
+    Console.WriteLine("║   ЛАБОРАТОРНА 6 — Доменні події, Action/Func, лямбди     ║");
+    Console.WriteLine("╚══════════════════════════════════════════════════════════╝");
+    Console.WriteLine();
+
+    IBookStore store = StoreFactory.Create(args);
+    var service = new LendingService(store);
+    var today = DateOnly.FromDateTime(DateTime.Today);
+    var dueDate = today.AddDays(14);
+
+    var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
+    Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+    int logged = 0;
+
+    Console.WriteLine($"Сховище: {store.GetType().Name}");
+    Console.WriteLine($"Журнал подій: {logPath}");
+    Console.WriteLine();
+
+    // Підписник 1 — локальна функція: той самий делегат іде і в +=, і в -=
+    void OnCatalogChanged(object? sender, LibraryChangedEventArgs e)
+    {
+        var line = ChangeFormatter.Format(e);
+        Console.WriteLine($"  {line}");
+        try
+        {
+            File.AppendAllText(logPath, line + Environment.NewLine);
+            logged++;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // збій журналу не повинен ламати бізнес-операцію, що вже відбулась
+            Console.WriteLine($"  [!] Не вдалося записати журнал: {ex.Message}");
+        }
+    }
+
+    service.Changed += OnCatalogChanged;
+
+    // Підписник 2 — лямбда із замиканням над changes; збережена у змінну, щоб потім зняти
+    int changes = 0;
+    EventHandler<LibraryChangedEventArgs> countChange = (_, _) => changes++;
+    service.Changed += countChange;
+
+    Console.WriteLine("=== Крок 5: операції з активною підпискою (2 підписники) ===");
+    Console.WriteLine();
+    var created = service.AddBook("978-966-97166-0-2", "Кобзар", "Тарас Шевченко");
+    service.IssueCopy(created.Id, "R-001", dueDate);
+    service.ReturnCopy(created.Id);
+    Console.WriteLine($"  Подій отримано: {changes}");
+    Console.WriteLine();
+
+    Console.WriteLine("=== Крок 6: сценарій відмови (підписка ще активна) ===");
+    Console.WriteLine();
+    int before = changes;
+    TryDo("видача неіснуючого примірника",
+        () => service.IssueCopy("NONEXISTENT-999", "R-001", dueDate));
+    TryDo("повернення невиданого примірника (інваріант BookCopy)",
+        () => service.ReturnCopy(created.Id));
+    TryDo("видача без ідентифікатора читача",
+        () => service.IssueCopy(created.Id, "  ", dueDate));
+    TryDo("термін повернення в минулому",
+        () => service.IssueCopy(created.Id, "R-001", today.AddDays(-1)));
+    TryDo("додавання примірника з порожнім ISBN",
+        () => service.AddBook("   ", "Без ISBN"));
+    TryDo("додавання дубліката id",
+        () => service.AddBook("978-966-97166-0-2", "Кобзар", id: created.Id));
+    Console.WriteLine($"  Подій отримано: {changes} (до відмов було {before} — жодного рядка події)");
+    Console.WriteLine();
+
+    Console.WriteLine("=== Крок 5 (продовження): відписка через -= ===");
+    Console.WriteLine();
+    service.Changed -= OnCatalogChanged;
+    service.IssueCopy(created.Id, "R-002", dueDate);        // тиха операція: підписка керована
+    Console.WriteLine($"  Подій отримано: {changes}");      // +1 лише від лямбди-лічильника
+    Console.WriteLine($"  Дані змінились: {service.Find(created.Id)}");
+    Console.WriteLine();
+
+    service.Changed -= (_, _) => changes++;                 // нова лямбда — інший делегат, нічого не знімає
+    service.ReturnCopy(created.Id);
+    Console.WriteLine($"  Після «-= (_, _) => changes++»: {changes} — лічильник досі підписаний");
+
+    service.Changed -= countChange;                         // той самий екземпляр делегата — знімає
+    service.IssueCopy(created.Id, "R-003", dueDate);
+    Console.WriteLine($"  Після «-= countChange»:         {changes} — підписників не лишилось");
+    Console.WriteLine($"  Дані змінились: {service.Find(created.Id)}");
+    Console.WriteLine();
+
+    Console.WriteLine($"=== Рядки, дописані в logs/app.log за цей запуск ({logged}) ===");
+    Console.WriteLine();
+    foreach (var line in File.ReadLines(logPath).TakeLast(logged))
+        Console.WriteLine($"  {line}");
+    Console.WriteLine();
+
+    Console.WriteLine("=== Крок 7: Func<BookCopy, bool> там, де потрібне значення ===");
+    Console.WriteLine();
+    var issuedNow = service.FindAll(c => c.IsIssued);
+    Console.WriteLine($"  FindAll(c => c.IsIssued): {issuedNow.Count}");
+    foreach (var c in issuedNow)
+        Console.WriteLine($"    - {c}");
+
+    Func<BookCopy, bool> availableKotsiubynsky = c => !c.IsIssued && c.Author == "Михайло Коцюбинський";
+    var kotsiubynsky = service.FindAll(availableKotsiubynsky);
+    Console.WriteLine($"  FindAll(доступні книги Коцюбинського): {kotsiubynsky.Count}");
+    foreach (var c in kotsiubynsky)
+        Console.WriteLine($"    - {c}");
+    Console.WriteLine();
+
+    Console.WriteLine("=== Порядок підписників і виняток у підписнику ===");
+    Console.WriteLine();
+    var calls = new List<string>();
+    var ordered = new LendingService(new InMemoryBookStore());
+    ordered.Changed += (_, _) => calls.Add("1-й");
+    ordered.Changed += (_, _) => calls.Add("2-й");
+    ordered.Changed += (_, _) => calls.Add("3-й");
+    ordered.AddBook("978-0-00-000001-0", "Демо");
+    Console.WriteLine($"  Порядок виклику: {string.Join(" → ", calls)}");
+
+    calls.Clear();
+    var faulty = new LendingService(new InMemoryBookStore());
+    faulty.Changed += (_, _) => calls.Add("1-й");
+    faulty.Changed += (_, _) => throw new InvalidOperationException("збій у 2-му підписнику");
+    faulty.Changed += (_, _) => calls.Add("3-й");
+    TryDo("2-й підписник кидає виняток",
+        () => faulty.AddBook("978-0-00-000002-7", "Демо 2", id: "D-002"));
+    Console.WriteLine($"  Викликано: {string.Join(", ", calls)} — 3-й підписник не отримав подію");
+    Console.WriteLine($"  Стан уже змінено (подію піднято після зміни): {faulty.Find("D-002")}");
+    Console.WriteLine();
+
+    Console.WriteLine("=== Додаткове 1: INotificationSink через конструктор (ручний DI) ===");
+    Console.WriteLine();
+    var sinkLog = Path.Combine(AppContext.BaseDirectory, "logs", "sink.log");
+    var fileSink = new FileSink(sinkLog);
+    var sinkService = new LendingService(
+        new InMemoryBookStore(SampleData.BookCopies()),
+        new CompositeSink(new ConsoleSink("  [sink] "), fileSink));
+    var sinkCopy = sinkService.AddBook("978-966-03-9296-0", "Собор", "Олесь Гончар");
+    sinkService.IssueCopy(sinkCopy.Id, "R-010", dueDate);
+    sinkService.RemoveCopy("C-006");
+    Console.WriteLine($"  Файл приймача: {fileSink.FilePath}");
+    Console.WriteLine();
+
+    Console.WriteLine("=== Додаткове 2: Action<string> у методі імпорту ===");
+    Console.WriteLine();
+    string csvPath = Path.Combine("data", "sample.csv");
+    if (File.Exists(csvPath))
+    {
+        int skipped = 0;
+        var imported = BookCsvImporter.Load(csvPath, reason =>
+        {
+            skipped++;
+            Console.WriteLine($"  ⚠ пропущено {reason}");
+        });
+        Console.WriteLine($"  Прийнято: {imported.Items.Count}, пропущено (звіт через Action<string>): {skipped}");
+    }
+    else
+    {
+        Console.WriteLine($"  Файл не знайдено: {Path.GetFullPath(csvPath)} (запускайте з кореня репозиторію)");
+    }
+}
+
 static void RunStoreScenarios(string[] args)
 {
     Console.WriteLine("╔══════════════════════════════════════════════════════════╗");
@@ -81,6 +250,7 @@ static void RunStoreScenarios(string[] args)
         : new InMemoryBookStore(SampleData.BookCopies());
 
     var service = new LendingService(store);
+    var dueDate = DateOnly.FromDateTime(DateTime.Today).AddDays(14);
 
     Console.WriteLine($"Сховище: {store.GetType().Name}");
     if (useFile)
@@ -96,7 +266,7 @@ static void RunStoreScenarios(string[] args)
     var created = service.AddBook("978-966-97166-0-2", "Кобзар", "Тарас Шевченко");
     Console.WriteLine($"  [+] Додано новий примірник: {created}");
 
-    service.IssueCopy(created.Id);
+    service.IssueCopy(created.Id, "R-001", dueDate);
     var issued = service.Find(created.Id);
     Console.WriteLine($"  [→] Після видачі читачу:  {issued}");
 
@@ -126,14 +296,14 @@ static void RunStoreScenarios(string[] args)
         () => service.AddBook("978-0-00-000001-0", "Дублікат", id: created.Id));
 
     TryDo("Спроба видачі неіснуючого примірника",
-        () => service.IssueCopy("NONEXISTENT-999"));
+        () => service.IssueCopy("NONEXISTENT-999", "R-001", dueDate));
 
     TryDo("Спроба повернення неіснуючого примірника",
         () => service.ReturnCopy("NONEXISTENT-999"));
 
-    service.IssueCopy(created.Id);
+    service.IssueCopy(created.Id, "R-001", dueDate);
     TryDo("Повторна видача вже виданого примірника",
-        () => service.IssueCopy(created.Id));
+        () => service.IssueCopy(created.Id, "R-002", dueDate));
 
     service.ReturnCopy(created.Id);
 
@@ -157,7 +327,7 @@ static void RunStoreScenarios(string[] args)
     Console.WriteLine();
 
     Console.WriteLine("2. Пошук з предикатом Func<BookCopy, bool> (ISBN починається з '978-966'):");
-    var isbn978 = service.Search(c => c.Isbn.StartsWith("978-966"));
+    var isbn978 = service.FindAll(c => c.Isbn.StartsWith("978-966"));
     Console.WriteLine($"   • Знайдено примірників: {isbn978.Count}");
     foreach (var c in isbn978)
         Console.WriteLine($"     - {c}");
