@@ -3,12 +3,6 @@ using System.Text.Json;
 using Core.Dto;
 
 namespace Core.Import;
-
-/// <summary>
-/// Імпорт книг з JSON (додаткове завдання 1) на тих самих типах BookDto.
-/// Формат: UTF-8, масив об'єктів { "id", "isbn", "title", "year", "author"? }.
-/// Кожен елемент розбирається окремо, тож один зламаний елемент не зупиняє весь імпорт.
-/// </summary>
 public static class BookJsonImporter
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
@@ -21,7 +15,7 @@ public static class BookJsonImporter
         void Skip(string reason)
         {
             errors.Add(reason);
-            onSkipped?.Invoke(reason);      // звіт про пропущений рядок у момент пропуску
+            onSkipped?.Invoke(reason);
         }
 
         string json = File.ReadAllText(path, Encoding.UTF8);

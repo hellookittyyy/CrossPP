@@ -2,12 +2,6 @@ using System.Text;
 using Core.Dto;
 
 namespace Core.Import;
-
-/// <summary>
-/// Імпорт книг з CSV.
-/// Формат: UTF-8, роздільник ';', заголовок "id;..." необов'язковий,
-/// колонки id;isbn;title;year[;author], рядки з '#' – коментарі.
-/// </summary>
 public static class BookCsvImporter
 {
     private const char Separator = ';';
@@ -20,7 +14,7 @@ public static class BookCsvImporter
         void Skip(string reason)
         {
             errors.Add(reason);
-            onSkipped?.Invoke(reason);      // звіт про пропущений рядок у момент пропуску
+            onSkipped?.Invoke(reason);
         }
 
         string[] lines = File.ReadAllLines(path, Encoding.UTF8);
@@ -33,7 +27,7 @@ public static class BookCsvImporter
             if (string.IsNullOrWhiteSpace(line) || line.StartsWith('#'))
                 continue;
             if (number == 1 && line.StartsWith("id", StringComparison.OrdinalIgnoreCase))
-                continue;                       // рядок заголовків
+                continue;
 
             switch (ParseLine(line))
             {

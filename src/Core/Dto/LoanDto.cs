@@ -7,4 +7,5 @@ public record LoanDto(
     DateTime IssuedOn,
     DateTime? ReturnedOn,
     string Status,
-    IReadOnlyList<LoanNoteDto> Notes);
+    IReadOnlyList<LoanNoteDto> Notes,
+    DateTime? DueDate = null);

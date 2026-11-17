@@ -7,6 +7,7 @@ using Core.Domain;
 using Core.Dto;
 using Core.Events;
 using Core.Import;
+using Core.Reports;
 using Core.Services;
 using Core.Storage;
 
@@ -30,8 +31,11 @@ if (args.Contains("--events"))
     return 0;
 }
 
+if (args.Contains("--reports") || args.Any(a => a.StartsWith("report", StringComparison.Ordinal)))
+    return RunReports(args);
+
 bool mixed = args.Contains("--mixed");
-string[] positional = args.Where(a => !a.StartsWith("--")).ToArray();
+string[] positional = Array.FindAll(args, a => !a.StartsWith("--"));
 bool hasDataFile = positional.Length > 0 &&
     (positional[0].EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ||
      positional[0].EndsWith(".json", StringComparison.OrdinalIgnoreCase));
@@ -74,6 +78,134 @@ if (mixed || hasDataFile || args.Contains("--import"))
 RunStoreScenarios(args);
 return 0;
 
+static int RunReports(string[] args)
+{
+    bool empty = args.Contains("--empty");
+    IBookStore store = empty ? new InMemoryBookStore() : StoreFactory.Create(args);
+    var service = new LendingService(store);
+    var today = DateTime.Today;
+    IReadOnlyList<Loan> loans = empty ? [] : SampleData.Loans(today);
+
+    var command = args.FirstOrDefault(a => !a.StartsWith("--")) ?? "report-top";
+
+    if (command == "report-all")
+    {
+        string[] all = ["report-top", "report-overdue", "report-low", "report-editions", "report-groups",
+                        "report-groups-query", "report-years", "report-sum", "report-join", "report-demo"];
+        foreach (var name in all)
+        {
+            Console.WriteLine($"> {name}");
+            RunReport(name, service, loans, today);
+            Console.WriteLine();
+        }
+        return 0;
+    }
+
+    return RunReport(command, service, loans, today) ? 0 : 1;
+}
+
+static bool RunReport(string command, LendingService service, IReadOnlyList<Loan> loans, DateTime today)
+{
+    var items = service.All();
+    switch (command)
+    {
+        case "report-top":
+            Console.WriteLine("  Топ-5 читачів за кількістю видач:");
+            PrintRows(ReportService.TopReaders(loans, 5),
+                r => $"{r.ReaderId,-8} видач: {r.Loans,3}   не повернено: {r.OpenLoans,2}");
+            break;
+        case "report-overdue":
+            Console.WriteLine($"  Прострочені видачі на {today:yyyy-MM-dd}:");
+            PrintRows(ReportService.Overdue(loans, today),
+                o => $"{o.LoanId,-6} примірник {o.CopyId,-6} читач {o.ReaderId,-6} термін {o.DueDate:yyyy-MM-dd}  прострочено на {o.DaysOverdue,3} дн.");
+            break;
+        case "report-low":
+            Console.WriteLine("  Видання, яких немає на полиці (доступно < 1):");
+            PrintStock(ReportService.LowStock(items, 1));
+            break;
+        case "report-editions":
+            Console.WriteLine("  Топ-5 видань за кількістю примірників:");
+            PrintStock(ReportService.TopEditions(items, 5));
+            break;
+        case "report-groups":
+            Console.WriteLine("  Фонд за жанрами (метод-синтаксис):");
+            PrintGroups(ReportService.ByGenre(items));
+            break;
+        case "report-groups-query":
+            var byQuery = ReportService.ByGenreQuery(items);
+            Console.WriteLine("  Фонд за жанрами (синтаксис запитів from … group … into):");
+            PrintGroups(byQuery);
+            bool same = byQuery.SequenceEqual(ReportService.ByGenre(items));
+            Console.WriteLine($"  Збігається з ByGenre (метод-синтаксис): {(same ? "так" : "ні")}");
+            break;
+        case "report-years":
+            Console.WriteLine("  Фонд за століттям видання:");
+            PrintGroups(ReportService.ByCentury(items));
+            break;
+        case "report-sum":
+            var t = ReportService.Totals(items);
+            Console.WriteLine($"  видань {t.Editions}, примірників {t.Copies}, " +
+                              $"середнє на видання {t.AverageCopies:F2}, макс {t.MaxCopies}");
+            break;
+        case "report-join":
+            Console.WriteLine("  Join: відкриті видачі × примірники (хто що тримає):");
+            PrintRows(ReportService.OpenLoanDetails(items, loans),
+                x => $"{x.LoanId,-6} {x.ReaderId,-6} {x.CopyId,-6} {Fit(x.Title, 34),-34} {x.IssuedOn:yyyy-MM-dd} → {x.DueDate:yyyy-MM-dd}");
+            Console.WriteLine();
+            Console.WriteLine("  GroupJoin: примірники × видачі (усі примірники, навіть без видач):");
+            PrintRows(ReportService.Circulation(items, loans),
+                c => $"{c.CopyId,-6} {Fit(c.Title, 34),-34} видач: {c.Loans,2}   останній читач: {c.LastReader ?? "—"}");
+            break;
+        case "report-demo":
+            RunDeferredDemo(service);
+            break;
+        case "report-bench":
+            const int count = 100_000;
+            Console.WriteLine($"  Stopwatch на {count:N0} згенерованих примірниках (найкращий з 5 замірів):");
+            foreach (var r in ReportBenchmark.Run(SampleData.Generate(count)))
+                Console.WriteLine($"  {r.Variant,-38} {r.Milliseconds,8:F2} мс {r.AllocatedKb,8:N0} КБ   результат: {r.Rows}");
+            break;
+        default:
+            Console.WriteLine("report-top | report-overdue | report-low | report-editions | report-groups | " +
+                              "report-groups-query | report-years | report-sum | report-join | report-demo | " +
+                              "report-bench | report-all   [--file] [--empty]");
+            return false;
+    }
+    return true;
+}
+
+static void RunDeferredDemo(LendingService service)
+{
+    var source = service.All().ToList();
+    var query = ReportService.IssuedIdsQuery(source);
+    Console.WriteLine($"  Виданих до змін: {query.Count()}");
+    source.Add(BookCopy.Create("tmp00001", "978-0-00-000999-0", isIssued: true, title: "Тимчасовий"));
+    Console.WriteLine($"  Виданих після змін: {query.Count()}");
+    var snapshot = query.ToList();
+    source.Clear();
+    Console.WriteLine($"  У знімку лишилось: {snapshot.Count}");
+}
+
+static void PrintRows<T>(IReadOnlyList<T> rows, Func<T, string> format)
+{
+    if (rows.Count == 0)
+    {
+        Console.WriteLine("    (немає рядків)");
+        return;
+    }
+    foreach (var row in rows)
+        Console.WriteLine($"    {format(row)}");
+}
+
+static void PrintStock(IReadOnlyList<StockLine> lines) =>
+    PrintRows(lines, l => $"{l.Isbn,-18} {Fit(l.Title, 34),-34} примірників: {l.Copies,2}   доступно: {l.Available,2}");
+
+static void PrintGroups(IReadOnlyList<GroupSummary> groups) =>
+    PrintRows(groups, g => $"{g.Key,-10} видань: {g.Editions,3}   примірників: {g.Copies,4}   доступно: {g.Available,4}");
+
+static string Fit(string text, int width) =>
+    text.Length <= width ? text : string.Concat(text.AsSpan(0, width - 1), "…");
+
 static void RunEventScenarios(string[] args)
 {
     Console.WriteLine("╔══════════════════════════════════════════════════════════╗");
@@ -94,7 +226,6 @@ static void RunEventScenarios(string[] args)
     Console.WriteLine($"Журнал подій: {logPath}");
     Console.WriteLine();
 
-    // Підписник 1 — локальна функція: той самий делегат іде і в +=, і в -=
     void OnCatalogChanged(object? sender, LibraryChangedEventArgs e)
     {
         var line = ChangeFormatter.Format(e);
@@ -106,19 +237,17 @@ static void RunEventScenarios(string[] args)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // збій журналу не повинен ламати бізнес-операцію, що вже відбулась
             Console.WriteLine($"  [!] Не вдалося записати журнал: {ex.Message}");
         }
     }
 
     service.Changed += OnCatalogChanged;
 
-    // Підписник 2 — лямбда із замиканням над changes; збережена у змінну, щоб потім зняти
     int changes = 0;
     EventHandler<LibraryChangedEventArgs> countChange = (_, _) => changes++;
     service.Changed += countChange;
 
-    Console.WriteLine("=== Крок 5: операції з активною підпискою (2 підписники) ===");
+    Console.WriteLine("=== Операції з активною підпискою (2 підписники) ===");
     Console.WriteLine();
     var created = service.AddBook("978-966-97166-0-2", "Кобзар", "Тарас Шевченко");
     service.IssueCopy(created.Id, "R-001", dueDate);
@@ -126,7 +255,7 @@ static void RunEventScenarios(string[] args)
     Console.WriteLine($"  Подій отримано: {changes}");
     Console.WriteLine();
 
-    Console.WriteLine("=== Крок 6: сценарій відмови (підписка ще активна) ===");
+    Console.WriteLine("=== Сценарій відмови (підписка ще активна) ===");
     Console.WriteLine();
     int before = changes;
     TryDo("видача неіснуючого примірника",
@@ -144,19 +273,19 @@ static void RunEventScenarios(string[] args)
     Console.WriteLine($"  Подій отримано: {changes} (до відмов було {before} — жодного рядка події)");
     Console.WriteLine();
 
-    Console.WriteLine("=== Крок 5 (продовження): відписка через -= ===");
+    Console.WriteLine("=== Відписка через -= ===");
     Console.WriteLine();
     service.Changed -= OnCatalogChanged;
-    service.IssueCopy(created.Id, "R-002", dueDate);        // тиха операція: підписка керована
-    Console.WriteLine($"  Подій отримано: {changes}");      // +1 лише від лямбди-лічильника
+    service.IssueCopy(created.Id, "R-002", dueDate);
+    Console.WriteLine($"  Подій отримано: {changes}");
     Console.WriteLine($"  Дані змінились: {service.Find(created.Id)}");
     Console.WriteLine();
 
-    service.Changed -= (_, _) => changes++;                 // нова лямбда — інший делегат, нічого не знімає
+    service.Changed -= (_, _) => changes++;
     service.ReturnCopy(created.Id);
     Console.WriteLine($"  Після «-= (_, _) => changes++»: {changes} — лічильник досі підписаний");
 
-    service.Changed -= countChange;                         // той самий екземпляр делегата — знімає
+    service.Changed -= countChange;
     service.IssueCopy(created.Id, "R-003", dueDate);
     Console.WriteLine($"  Після «-= countChange»:         {changes} — підписників не лишилось");
     Console.WriteLine($"  Дані змінились: {service.Find(created.Id)}");
@@ -168,7 +297,7 @@ static void RunEventScenarios(string[] args)
         Console.WriteLine($"  {line}");
     Console.WriteLine();
 
-    Console.WriteLine("=== Крок 7: Func<BookCopy, bool> там, де потрібне значення ===");
+    Console.WriteLine("=== Func<BookCopy, bool> там, де потрібне значення ===");
     Console.WriteLine();
     var issuedNow = service.FindAll(c => c.IsIssued);
     Console.WriteLine($"  FindAll(c => c.IsIssued): {issuedNow.Count}");
@@ -540,7 +669,7 @@ static void PrintBooks(ImportResult<BookDto> result)
         Console.WriteLine($"  {b.Id,-6} {b.Isbn,-17} {b.Title,-30} {b.Year,4}  {b.Author ?? "—"}");
 
     PrintErrors(result.Errors);
-    
+
     var stats = new ImportStats(result.Items.Count + result.Errors.Count, result.Items.Count, result.Errors.Count);
     Console.WriteLine($"Статистика: {stats}");
 }

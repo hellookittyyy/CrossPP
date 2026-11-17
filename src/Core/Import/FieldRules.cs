@@ -2,10 +2,6 @@ using System.Globalization;
 
 namespace Core.Import;
 
-/// <summary>
-/// Спільні правила розбору полів для всіх імпортерів.
-/// Числа завжди розбираються з InvariantCulture – результат не залежить від локалі ОС.
-/// </summary>
 internal static class FieldRules
 {
     public const int MinYear = 1450;

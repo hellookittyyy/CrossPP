@@ -10,24 +10,29 @@ public sealed class Loan
     public string CopyId { get; }
     public string ReaderId { get; }
     public DateTime IssuedOn { get; }
+    public DateTime DueDate { get; }
     public DateTime? ReturnedOn { get; private set; }
     public LoanStatus Status { get; private set; }
     public IReadOnlyList<LoanNote> Notes => _notes.AsReadOnly();
 
+    public const int DefaultLoanDays = 14;
+
     private Loan(string id, string copyId, string readerId,
-                 DateTime issuedOn, DateTime? returnedOn,
+                 DateTime issuedOn, DateTime dueDate, DateTime? returnedOn,
                  LoanStatus status, List<LoanNote> notes)
     {
         Id = id;
         CopyId = copyId;
         ReaderId = readerId;
         IssuedOn = issuedOn;
+        DueDate = dueDate;
         ReturnedOn = returnedOn;
         Status = status;
         _notes = notes;
     }
 
-    public static Loan Open(string id, string copyId, string readerId, DateTime issuedOn)
+    public static Loan Open(string id, string copyId, string readerId, DateTime issuedOn,
+                            DateTime? dueDate = null)
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Ідентифікатор видачі обов'язковий", nameof(id));
@@ -36,8 +41,13 @@ public sealed class Loan
         if (string.IsNullOrWhiteSpace(readerId))
             throw new ArgumentException("Ідентифікатор читача обов'язковий", nameof(readerId));
 
+        DateTime due = dueDate ?? issuedOn.AddDays(DefaultLoanDays);
+        if (due <= issuedOn)
+            throw new ArgumentOutOfRangeException(nameof(dueDate), due,
+                $"Термін повернення ({due:yyyy-MM-dd}) має бути пізніше дати видачі ({issuedOn:yyyy-MM-dd})");
+
         return new Loan(id.Trim(), copyId.Trim(), readerId.Trim(),
-                        issuedOn, returnedOn: null,
+                        issuedOn, due, returnedOn: null,
                         LoanStatus.Open, []);
     }
 
@@ -73,7 +83,8 @@ public sealed class Loan
     public LoanDto ToDto() => new(
         Id, CopyId, ReaderId, IssuedOn, ReturnedOn,
         Status.ToString(),
-        _notes.Select(n => n.ToDto()).ToList());
+        _notes.Select(n => n.ToDto()).ToList(),
+        DueDate);
 
     public static Loan FromDto(LoanDto dto)
     {
@@ -83,7 +94,7 @@ public sealed class Loan
 
         var notes = dto.Notes.Select(LoanNote.FromDto).ToList();
 
-        var loan = Open(dto.Id, dto.CopyId, dto.ReaderId, dto.IssuedOn);
+        var loan = Open(dto.Id, dto.CopyId, dto.ReaderId, dto.IssuedOn, dto.DueDate);
 
         if (status == LoanStatus.Closed)
         {

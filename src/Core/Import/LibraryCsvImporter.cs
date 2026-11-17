@@ -3,13 +3,6 @@ using Core.Dto;
 
 namespace Core.Import;
 
-/// <summary>
-/// Імпорт різнорідного файлу (додаткове завдання 2): тип запису визначає префікс.
-///   B;id;isbn;title;year[;author]   – книга
-///   R;id;fullName;email[;phone]     – читач
-/// Формат: UTF-8, роздільник ';', рядки з '#' – коментарі.
-/// Один switch – два різні типи результату.
-/// </summary>
 public static class LibraryCsvImporter
 {
     private const char Separator = ';';
@@ -23,7 +16,7 @@ public static class LibraryCsvImporter
         void Skip(string reason)
         {
             errors.Add(reason);
-            onSkipped?.Invoke(reason);      // звіт про пропущений рядок у момент пропуску
+            onSkipped?.Invoke(reason);
         }
 
         string[] lines = File.ReadAllLines(path, Encoding.UTF8);
@@ -59,7 +52,6 @@ public static class LibraryCsvImporter
 
         return parts switch
         {
-            // ---- книги: B;id;isbn;title;year[;author]
             ["B", ..] and ({ Length: < 5 } or { Length: > 6 })
                 => new ParseFailed($"книга: очікую 5-6 колонок, отримав {parts.Length}"),
             ["B", "", ..] or ["B", _, "", ..] or ["B", _, _, "", ..]
@@ -73,7 +65,6 @@ public static class LibraryCsvImporter
             ["B", var id, var isbn, var title, var year, var author]
                 => new BookParsed(new BookDto(id, isbn, title, FieldRules.ParseInteger(year), FieldRules.NullIfEmpty(author))),
 
-            // ---- читачі: R;id;fullName;email[;phone]
             ["R", ..] and ({ Length: < 4 } or { Length: > 5 })
                 => new ParseFailed($"читач: очікую 4-5 колонок, отримав {parts.Length}"),
             ["R", "", ..] or ["R", _, "", ..]
@@ -85,7 +76,6 @@ public static class LibraryCsvImporter
             ["R", var id, var name, var email, var phone]
                 => new ReaderParsed(new ReaderDto(id, name, email, FieldRules.NullIfEmpty(phone))),
 
-            // ---- усе інше
             [var kind, ..] => new ParseFailed($"невідомий тип запису '{kind}' (очікую B або R)"),
             _ => new ParseFailed("порожній рядок")
         };

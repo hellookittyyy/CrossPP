@@ -1,10 +1,6 @@
 using Core.Events;
 
 namespace Cli.Notifications;
-
-/// <summary>
-/// Один формат рядка журналу для обробника події і для приймачів INotificationSink.
-/// </summary>
 public static class ChangeFormatter
 {
     public static string Format(LibraryChangedEventArgs e) =>

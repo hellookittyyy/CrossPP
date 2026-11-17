@@ -3,9 +3,6 @@ using Core.Events;
 
 namespace Cli.Notifications;
 
-/// <summary>
-/// Сервіс приймає один INotificationSink; композит дозволяє передати кілька (консоль + файл).
-/// </summary>
 public sealed class CompositeSink(params INotificationSink[] sinks) : INotificationSink
 {
     public void Notify(LibraryChangedEventArgs change)

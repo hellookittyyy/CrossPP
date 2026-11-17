@@ -11,7 +11,6 @@ public sealed class LendingService(IBookStore store, INotificationSink? sink = n
 
     public event EventHandler<LibraryChangedEventArgs>? Changed;
 
-    // єдине місце підняття події; викликається лише після успішної зміни стану
     private void OnChanged(BookCopy copy, LibraryChangeKind kind, int delta,
                            string? readerId = null, DateOnly? dueDate = null)
     {
@@ -29,7 +28,7 @@ public sealed class LendingService(IBookStore store, INotificationSink? sink = n
         string copyId = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N")[..8] : id.Trim();
         var copy = BookCopy.Create(copyId, isbn, title: title, author: author);
         _store.Add(copy);
-        OnChanged(copy, LibraryChangeKind.BookAdded, +1);   // після зміни, не до
+        OnChanged(copy, LibraryChangeKind.BookAdded, +1);
         return copy;
     }
 
@@ -51,7 +50,7 @@ public sealed class LendingService(IBookStore store, INotificationSink? sink = n
 
         var copy = _store.GetById(id)
             ?? throw new InvalidOperationException($"Немає запису з id={id}.");
-        copy.Issue();          // якщо інваріант кине виняток — події не буде
+        copy.Issue();
         _store.Update(copy);
         OnChanged(copy, LibraryChangeKind.CopyIssued, -1, readerId.Trim(), dueDate);
     }
@@ -60,15 +59,13 @@ public sealed class LendingService(IBookStore store, INotificationSink? sink = n
     {
         var copy = _store.GetById(id)
             ?? throw new InvalidOperationException($"Немає запису з id={id}.");
-        copy.Return();         // якщо інваріант кине виняток — події не буде
+        copy.Return();
         _store.Update(copy);
         OnChanged(copy, LibraryChangeKind.CopyReturned, +1);
     }
 
     public IReadOnlyList<BookCopy> All() => _store.List();
     public BookCopy? Find(string id) => _store.GetById(id);
-
-    // поруч із Find(string id): тут критерій задає той, хто викликає
     public IReadOnlyList<BookCopy> FindAll(Func<BookCopy, bool> predicate)
     {
         ArgumentNullException.ThrowIfNull(predicate);
