@@ -56,7 +56,7 @@ public sealed class Loan
         _ = Status switch
         {
             LoanStatus.Open => true,
-            LoanStatus.Closed => throw new InvalidOperationException(
+            LoanStatus.Closed => throw new DomainException(
                 $"Видачу {Id} вже закрито, повторне закриття неможливе"),
             _ => throw new InvalidOperationException(
                 $"Невідомий стан видачі {Id}: {Status}")
@@ -74,7 +74,7 @@ public sealed class Loan
     public void AddNote(string text, DateTime createdAt)
     {
         if (Status != LoanStatus.Open)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Видачу {Id} вже закрито, додавання нотаток неможливе");
 
         _notes.Add(LoanNote.Create(text, createdAt));

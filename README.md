@@ -107,15 +107,15 @@ dotnet run --project src/Cli -- --mixed data/mixed.csv
 |---|---------|-------------|-------|
 | 1 | Id примірника не може бути порожнім | `ArgumentException` | `BookCopy.Create` |
 | 2 | ISBN не може бути порожнім | `ArgumentException` | `BookCopy.Create` |
-| 3 | Не можна видати вже виданий примірник | `InvalidOperationException` | `BookCopy.Issue` |
-| 4 | Не можна повернути невиданий примірник | `InvalidOperationException` | `BookCopy.Return` |
+| 3 | Не можна видати вже виданий примірник | `DomainException` (до ЛР8 — `InvalidOperationException`) | `BookCopy.Issue` |
+| 4 | Не можна повернути невиданий примірник | `DomainException` (до ЛР8 — `InvalidOperationException`) | `BookCopy.Return` |
 | 5 | Id видачі не може бути порожнім | `ArgumentException` | `Loan.Open` |
 | 6 | CopyId не може бути порожнім | `ArgumentException` | `Loan.Open` |
 | 7 | ReaderId не може бути порожнім | `ArgumentException` | `Loan.Open` |
 | 8 | Дата повернення не може бути раніше дати видачі | `ArgumentOutOfRangeException` | `Loan.Close` |
-| 9 | Не можна закрити вже закриту видачу | `InvalidOperationException` | `Loan.Close` |
+| 9 | Не можна закрити вже закриту видачу | `DomainException` (до ЛР8 — `InvalidOperationException`) | `Loan.Close` |
 | 10 | Текст нотатки не може бути порожнім | `ArgumentException` | `LoanNote.Create` |
-| 11 | Не можна додати нотатку до закритої видачі | `InvalidOperationException` | `Loan.AddNote` |
+| 11 | Не можна додати нотатку до закритої видачі | `DomainException` (до ЛР8 — `InvalidOperationException`) | `Loan.AddNote` |
 
 ### Додаткові завдання
 
@@ -200,7 +200,7 @@ Cli (Program.cs / StoreFactory)
 |-------|-----------|-------------|
 | `List` | `IReadOnlyList<BookCopy> List()` | Повертає список усіх примірників; повертає `IReadOnlyList`, щоб клієнтський код не міг мутувати колекцію в обхід методів сховища |
 | `GetById` | `BookCopy? GetById(string id)` | Знаходить примірник за ID; тип результату `BookCopy?` (nullable), оскільки запис може бути відсутній |
-| `Add` | `void Add(BookCopy item)` | Додає новий примірник; перевіряє унікальність ID у колекції (`ContainsKey`), викидаючи `InvalidOperationException` при колізії |
+| `Add` | `void Add(BookCopy item)` | Додає новий примірник; перевіряє унікальність ID у колекції (`ContainsKey`), викидаючи `DomainException` (до ЛР8 — `InvalidOperationException`) при колізії |
 | `Update` | `void Update(BookCopy item)` | Оновлює стан наявного примірника у сховищі |
 | `Remove` | `bool Remove(string id)` | Видаляє примірник за ID; повертає `true`, якщо запис знайдено і видалено |
 
@@ -275,14 +275,6 @@ dotnet run --project src/Cli -- data/sample.json
 dotnet run --project src/Cli -- --mixed data/mixed.csv
 ```
 
-### Самоперевірка перед здачею
-- [x] Пошук у `src/Core` за `FileBookStore`: лише у файлі самої реалізації (`src/Core/Storage/FileBookStore.cs`), у сервісі — відсутній.
-- [x] Пошук за `Console.` у `src/Core`: 0 збігів (Core не виконує ввід/вивід у консоль).
-- [x] Повторні запуски з `--file` дають накопичення даних у `data/catalog.json`.
-- [x] Якщо прибрати або закоментувати `FileBookStore`, `LendingService` все одно успішно компілюється.
-- [x] Тип параметра конструктора `LendingService` — інтерфейс `IBookStore`, а не клас.
-- [x] Жодного використання `Microsoft.Extensions.DependencyInjection` (ручне впровадження залежностей).
-
 ## Лабораторна 6 – Доменні події, делегати Action/Func, лямбди
 
 ### Мета
@@ -319,150 +311,89 @@ dotnet run --project src/Cli -- --events --file    # FileBookStore (data/catalog
 cat src/Cli/bin/Debug/net10.0/logs/app.log          # журнал подій (повний шлях друкується на старті)
 ```
 
+## Лабораторна 8 – async/await, скасування, доменні винятки, unit-тести Core
+
+### Як запустити
+```bash
+dotnet test                                                   # 31 тест, усі зелені
+dotnet test --collect:"XPlat Code Coverage"                   # покриття (додаткове завдання 4)
+
+dotnet run --project src/Cli -- import-catalog                # data/editions.json → «Імпортовано записів: 17»
+dotnet run --project src/Cli -- import-catalog --file         # імпорт у FileBookStore; повторний запуск → 0 (ідемпотентність)
+dotnet run --project src/Cli -- import-catalog data/editions-broken.json      # «Дані відхилено: Запис 4 ...»
+dotnet run --project src/Cli -- import-catalog data/editions-malformed.json   # StorageException із JsonException усередині
+dotnet run --project src/Cli -- import-catalog data/nope.json                 # «Файл не знайдено: ...»
+```
+
+### Як перевірити скасування
+```bash
+# Ctrl+C: потоковий імпорт з затримкою 0,5 с між записами — натиснути Ctrl+C посеред виводу
+dotnet run --project src/Cli -- import-catalog --delay=500
+
+# Таймаут (зв'язані токени): 300 мс на запис, ліміт 2 с
+dotnet run --project src/Cli -- import-catalog --stream --delay=300 --timeout=2000
+
+# Великий файл: 400 000 записів генеруються у Path.GetTempPath() (видаляється у finally), ліміт 150 мс
+dotnet run --project src/Cli -- import-catalog --big=400000 --timeout=150
+
+# Той самий великий файл без ліміту — прогрес у відсотках (IProgress<int>)
+dotnet run --project src/Cli -- import-catalog --big=200000
+```
+Параметри `import-catalog`: `[шлях]` (типово `data/editions.json`), `--file` (FileBookStore), `--stream` (IAsyncEnumerable), `--delay=мс` (імітація повільного джерела, вмикає `--stream`), `--timeout=мс`, `--big[=N]` (тимчасовий файл на N записів, завжди в пам'ять).
+
+### Структура після тижня 8
+```
+src/Core/
+  DomainException.cs                 (НОВЕ: порушення бізнес-правила)
+  StorageException.cs                (НОВЕ: технічна помилка формату, InnerException = JsonException)
+  Abstractions/ICatalogImporter.cs   (НОВЕ: ICatalogImporter.LoadAsync + ICatalogStreamImporter.StreamAsync)
+  Storage/JsonCatalogImporter.cs     (НОВЕ: FileStream useAsync + DeserializeAsync / DeserializeAsyncEnumerable)
+  Services/LendingService.cs         (ЗМІНЕНО: ImportAsync(importer, path, [progress], ct), ImportStreamAsync)
+  Services/TimeoutRunner.cs          (НОВЕ: CreateLinkedTokenSource(user, timeout) — додаткове 2)
+  Domain/BookCopy.cs, Domain/Loan.cs, Storage/*BookStore.cs   (ЗМІНЕНО: InvalidOperationException → DomainException)
+src/Cli/
+  Program.cs                         (ЗМІНЕНО: top-level await, Ctrl+C, окремі catch)
+  Import/ConsolePercentProgress.cs   (НОВЕ: IProgress<int> малює відсотки — додаткове 3)
+  Import/ImportDemo.cs               (НОВЕ: повільне джерело для демо Ctrl+C, генерація великого файлу)
+tests/Core.Tests/                    (НОВЕ: xUnit, посилається лише на Core)
+  LendingServiceTests.cs             (інваріанти й подія; у методичці — CatalogServiceTests.cs, у нас сервіс LendingService)
+  ReportServiceTests.cs              (звіти тижня 7)
+  ImportTests.cs                     (async-імпорт, скасування, таймаут, потоковий імпорт)
+  TestData.cs, TestDoubles.cs        (фіксований набір із 7 примірників; фейкові імпортери, тимчасовий файл)
+data/editions.json, editions-broken.json, editions-malformed.json   (НОВЕ: дані для демо в Cli, тести їх не читають)
+```
+
 ### Звіт
 
-#### 1. Які зміни стану вважаються подіями і чому
-Варіант «Бібліотека». Подія — це кожна **успішна** операція, що змінює фонд або доступність примірника:
+$ dotnet test
+Passed!  - Failed:     0, Passed:    31, Skipped:     0, Total:    31, Duration: 151 ms - Core.Tests.dll (net10.0)
 
-| `LibraryChangeKind` | Операція сервісу | `Delta` (доступних примірників ISBN) | Чому це подія |
-|---|---|---|---|
-| `BookAdded` | `AddBook` | +1 | у фонді з'явився новий примірник |
-| `CopyIssued` | `IssueCopy(id, readerId, dueDate)` | −1 | примірник видано читачу до певної дати — головна подія бібліотеки |
-| `CopyReturned` | `ReturnCopy` | +1 | примірник знову доступний |
-| `CopyRemoved` | `RemoveCopy` | −1 (0, якщо був виданий) | примірник списано з фонду |
+$ dotnet run --project src/Cli -- import-catalog
+Сховище: InMemoryBookStore, примірників до імпорту: 20
+Режим: списком (LoadAsync)
+  Імпорт: [##############################] 100%
+Імпортовано записів: 17
+Примірників у сховищі: 37
 
-Читання (`All`, `Find`, `FindAll`) стан не змінює, тому подій не дає. `LibraryChangedEventArgs` містить `CopyId`, `Isbn`, `Kind`, `Delta`, `AvailableAfter` (скільки примірників цього ISBN доступно після зміни), `ReaderId` і `DueDate` (для видачі) та `At`. Для `CopyIssued` підписник друкує «видано читачу X до дати Y».
+$ dotnet run --project src/Cli -- import-catalog --delay=400      (Ctrl+C після 5-го запису)
+  ← запис   5: E-005 [978-617-12-0412-1] «Музей покинутих секретів», Оксана Забужко — в наявності
+Імпорт скасовано.
+  Додано до скасування: 5
 
-#### 2. Оголошення події та OnChanged
-```csharp
-public event EventHandler<LibraryChangedEventArgs>? Changed;
+$ dotnet run --project src/Cli -- import-catalog --stream --delay=300 --timeout=1000
+  ← запис   3: E-003 [978-617-679-512-3] «Солодка Даруся», Марія Матіос — видано
+Імпорт скасовано: перевищено таймаут 1 с.
+  Додано до скасування: 3
 
-private void OnChanged(BookCopy copy, LibraryChangeKind kind, int delta,
-                       string? readerId = null, DateOnly? dueDate = null)
-{
-    var args = new LibraryChangedEventArgs(copy.Id, copy.Isbn, kind, delta,
-                                           AvailableCount(copy.Isbn), readerId, dueDate);
-    Changed?.Invoke(this, args);
-    _sink?.Notify(args);
-}
-```
-`OnChanged` викликається останнім рядком кожної змінюючої операції — після `copy.Issue()`/`copy.Return()` і `_store.Update(copy)`. Якщо інваріант кинув виняток, до `OnChanged` виконання не доходить.
+$ dotnet run --project src/Cli -- import-catalog --big=400000 --timeout=150
+Імпорт скасовано: перевищено таймаут 0,15 с.
+  Додано до скасування: 0
 
-#### 3. Підписники зараз і надалі
-- **Зараз (тиждень 6):** локальна функція `OnCatalogChanged` у `Cli` — консоль + `logs/app.log`; лямбда-лічильник `countChange` із замиканням над `changes`.
-- **Тиждень 8:** тест підписується на `Changed` і перевіряє, що операція сформувала саме одне сповіщення потрібного виду.
-- **Тиждень 10:** логер (`ILogger`) проєкту **Api**.
-- **Тиждень 12:** компонент **Blazor**, що перемальовує таблицю примірників (`AvailableAfter` якраз для неї).
+$ dotnet run --project src/Cli -- import-catalog data/editions-broken.json
+Дані відхилено: Запис 4 (id E-004): ISBN не може бути порожнім
+  Додано до помилки: 0
 
-У всіх випадках `Core` не змінюється — додається лише новий `+=`.
+$ dotnet run --project src/Cli -- import-catalog data/editions-malformed.json
+Файл пошкоджено: Файл editions-malformed.json не є коректним JSON-масивом примірників (рядок 3, позиція 127).
+  Причина (JsonException): The JSON value could not be converted to Core.Dto.BookCopyDto. Path: $[1].year | LineNumber: 2 | BytePositionInLine: 127.
 
-#### 4. Вивід консолі та `logs/app.log`
-```
-=== Операції з активною підпискою (2 підписники) ===
-
-  14:05:44 BookAdded    bc3cf673  +1 додано до фонду → доступно 2 (ISBN 978-966-97166-0-2)
-  14:05:44 CopyIssued   bc3cf673  -1 видано читачу R-001 до 2026-11-09 → доступно 1 (ISBN 978-966-97166-0-2)
-  14:05:44 CopyReturned bc3cf673  +1 повернено до бібліотеки → доступно 2 (ISBN 978-966-97166-0-2)
-  Подій отримано: 3
-
-=== Сценарій відмови (підписка ще активна) ===
-
-  [✓] видача неіснуючого примірника: перехоплено InvalidOperationException — Немає запису з id=NONEXISTENT-999.
-  [✓] повернення невиданого примірника (інваріант BookCopy): перехоплено InvalidOperationException — Примірник bc3cf673 не виданий, повернення неможливе
-  [✓] видача без ідентифікатора читача: перехоплено ArgumentException — Ідентифікатор читача обов'язковий (Parameter 'readerId')
-  [✓] термін повернення в минулому: перехоплено ArgumentOutOfRangeException — Термін повернення 2026-10-25 має бути пізніше сьогоднішньої дати (Parameter 'dueDate')
-  [✓] додавання примірника з порожнім ISBN: перехоплено ArgumentException — ISBN не може бути порожнім (Parameter 'isbn')
-  [✓] додавання дубліката id: перехоплено InvalidOperationException — Запис з id=bc3cf673 уже існує.
-  Подій отримано: 3 (до відмов було 3 — жодного рядка події)
-
-=== Відписка через -= ===
-
-  Подій отримано: 4
-  Дані змінились: bc3cf673 [978-966-97166-0-2] «Кобзар», Тарас Шевченко — видано
-
-  Після «-= (_, _) => changes++»: 5 — лічильник досі підписаний
-  Після «-= countChange»:         5 — підписників не лишилось
-```
-`logs/app.log` (лише три операції, виконані до `-= OnCatalogChanged`):
-```
-14:05:44 BookAdded    bc3cf673  +1 додано до фонду → доступно 2 (ISBN 978-966-97166-0-2)
-14:05:44 CopyIssued   bc3cf673  -1 видано читачу R-001 до 2026-11-09 → доступно 1 (ISBN 978-966-97166-0-2)
-14:05:44 CopyReturned bc3cf673  +1 повернено до бібліотеки → доступно 2 (ISBN 978-966-97166-0-2)
-```
-
-#### 5. Подія проти прямого виклику логера
-Якби `LendingService` сам викликав `Console.WriteLine` або `File.AppendAllText`, сервіс знав би, **куди** і **в якому форматі** йде сповіщення. Подія передає лише факт «що сталося», а реакцію визначає підписник. Два конкретні наслідки: **(1)** новий споживач (логер Api на тижні 10, Blazor на тижні 12) підключається одним `+=` у своєму проєкті — `Core` не перекомпільовується і не отримує залежності від консолі, файлової системи чи ASP.NET; **(2)** тест на тижні 8 підписується на `Changed` і перевіряє `Kind`/`Delta` у пам'яті — без перехоплення stdout і без читання файлу, а запуск тестів не засмічує диск журналами.
-
-### Самоперевірка
-- [x] `grep -rn --include='*.cs' -e Console -e logs src/Core` — нічого.
-- [x] Кожна успішна операція дає рівно одне повідомлення (3 операції → 3 рядки, `changes = 3`).
-- [x] Операція, що впала на інваріанті чи перевірці аргументів, не дала повідомлення (`changes` до і після відмов однаковий).
-- [x] Після `-= OnCatalogChanged` обробник мовчить, дані при цьому змінюються; у `app.log` операції після відписки немає.
-- [x] Подія оголошена як `event EventHandler<LibraryChangedEventArgs>?`, а не як public-поле делегата.
-
-### Definition of Done
-1. Тип даних події — `Core/Events/LibraryChangedEventArgs.cs` (+ `LibraryChangeKind`).
-2. `event EventHandler<LibraryChangedEventArgs>? Changed` у `LendingService`, піднімається лише після успішної зміни.
-3. `Core` не пише в консоль і в журнал.
-4. `Cli` підписаний локальним методом `OnCatalogChanged`; другий підписник — лямбда `countChange`.
-5. `-=` показано разом зі спостережуваним ефектом (немає рядка в консолі/журналі, лічильник +1, стан змінено), а також хибна відписка новою лямбдою.
-6. `Func<BookCopy, bool>` у `FindAll`, `Action<string>?` у методах імпорту.
-7. `logs/app.log` формується через `Path.Combine(AppContext.BaseDirectory, "logs", "app.log")`, каталог створює `Directory.CreateDirectory`.
-8. README оновлено, коміт `lab06`.
-
-### Додаткові завдання
-
-#### 1. INotificationSink з ConsoleSink і FileSink (ручний DI)
-`INotificationSink` оголошено в `Core/Abstractions`, реалізації — у `Cli/Notifications` (Core так і не знає про консоль і файли). Сервіс приймає приймач необов'язковим параметром конструктора поруч з `IBookStore`:
-```csharp
-var sinkService = new LendingService(
-    new InMemoryBookStore(SampleData.BookCopies()),
-    new CompositeSink(new ConsoleSink("  [sink] "), new FileSink(sinkLog)));
-```
-Порівняння з подією:
-
-| | Подія `Changed` | `INotificationSink` у конструкторі |
-|---|---|---|
-| Хто визначає отримувачів | будь-хто з доступом до сервісу, у будь-який момент (`+=`/`-=`) | лише Composition Root, один раз під час створення |
-| Кількість отримувачів | довільна, вбудований multicast | одна залежність; для кількох потрібен `CompositeSink` |
-| Відписка | `-=` (потрібен той самий делегат) | неможлива без створення нового сервісу |
-| Явність залежності | не видно з конструктора | видно з сигнатури конструктора, як `IBookStore` |
-| Ризик витоку пам'яті | видавець тримає посилання на підписників, доки не `-=` | немає: сервіс і приймач живуть разом |
-| Тестування | підписати лямбду, що збирає аргументи | передати фейковий `INotificationSink` |
-
-Висновок: подія зручніша, коли споживачі з'являються й зникають динамічно (компонент Blazor), а приймач у конструкторі — коли сповіщення є обов'язковою, наперед відомою залежністю сервісу (аудит, журнал Api через DI-контейнер).
-
-#### 2. Action<string> як параметр методу імпорту
-`BookCsvImporter.Load(path, Action<string>? onSkipped = null)` (так само `BookJsonImporter` і `LibraryCsvImporter`) викликає `onSkipped` у момент пропуску рядка, а не лише повертає список помилок у кінці. Тут `Action`, бо імпортеру не потрібна відповідь від викликача, а `Func` знадобився б, якби викликач мав вирішувати, наприклад, «продовжувати чи зупинити імпорт». У `--events`:
-```
-  ⚠ пропущено рядок 11: id, ISBN або назва порожні
-  ⚠ пропущено рядок 12: рік 2200 поза межами 1450–2026
-  Прийнято: 8, пропущено (звіт через Action<string>): 2
-```
-
-#### 3. Чому async-обробник події — це async void і чим це небезпечно
-Делегат `EventHandler<T>` має тип результату `void`, тому лямбда `async (s, e) => await ...` або метод `async void OnChanged(...)` компілюється як **async void**: повернути `Task` неможливо, бо сигнатуру задає подія. Наслідки:
-1. **Видавець не чекає завершення.** `Changed?.Invoke(...)` повертає керування на першому `await` обробника; `LendingService` продовжує роботу, а запис у журнал чи БД ще не завершено. Порядок обробників «по черзі» зберігається лише до першого `await`, далі вони виконуються конкурентно.
-2. **Винятки не перехоплюються викликачем.** Виняток з async void-методу не потрапляє в `try/catch` навколо `service.IssueCopy(...)`: він піднімається в `SynchronizationContext` (або в пул потоків, якщо контексту немає, як у консолі) і зазвичай **аварійно завершує процес**.
-3. **Неможливо дочекатися в тесті.** Тест не має `Task`, на який можна зробити `await`, тому перевіряє стан до того, як обробник завершився — нестабільні («flaky») тести.
-4. **Немає зворотного тиску й скасування** — немає `CancellationToken`, немає способу дізнатися, що всі обробники завершились перед виходом з програми (частину записів може бути втрачено).
-
-Як пом'якшують: усередині async void-обробника обгортати все в `try/catch`; або замість події використовувати `Func<LibraryChangedEventArgs, Task>`/інтерфейс з методом `Task NotifyAsync(...)` і викликати `await Task.WhenAll(...)`. Детально — на тижні 8.
-
-## Лабораторна 7 – Звіти через LINQ: фільтри, проєкції, групування, топ-N, агрегати
-
-### Відкладене виконання
-Запит `ReportService.IssuedIdsQuery(source)` (`Where(c => c.IsIssued).Select(c => c.Id)`) під час виклику лише будується, а виконується щоразу, коли його перебирають: у `foreach`, `Count()` чи `ToList()`. Перший `Count()` пройшов список і дав **7**; потім у той самий список додано виданий примірник, і другий `Count()`, пройшовши змінене джерело заново, дав **8**. `ToList()` виконав запит один раз і зафіксував результат, тому після `source.Clear()` у знімку лишилось **8**. Звіти `ReportService` закінчуються `ToList()`, тож у `Cli` вони вже виконані й повторно джерело не читають.
-
-### Синтаксис запитів і методний синтаксис
-`ByGenre` записано також у синтаксисі запитів (`ReportService.ByGenreQuery`); результат збігається (`report-groups-query`):
-```csharp
-from copy in source
-group copy by copy.Genre ?? NoGenre into g
-let summary = new GroupSummary(g.Key, g.Select(c => c.Isbn).Distinct().Count(),
-                               g.Count(), g.Count(c => !c.IsIssued))
-orderby summary.Copies descending, summary.Key
-select summary
-```
-
-Синтаксис запитів читається як речення, а `let` і `orderby a descending, b` коротші за ланцюжок `Select`/`OrderByDescending`/`ThenBy`, тому він зручний, коли в центрі запиту групування. Проте в ньому не можна передати `StringComparer` (групування стає чутливим до регістру, сортування залежить від культури ОС), а `Distinct`, `Count`, `Take`, `ToList` однаково доводиться дописувати методами. Для решти звітів (`Where` → `OrderBy` → `ThenBy` → `Take`) ланцюжок методів, що читається зліва направо, зрозуміліший.

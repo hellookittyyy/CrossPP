@@ -1,5 +1,6 @@
 using System.Text;
 using Cli;
+using Cli.Import;
 using Cli.Notifications;
 using Core;
 using Core.Abstractions;
@@ -13,11 +14,10 @@ using Core.Storage;
 
 Console.OutputEncoding = Encoding.UTF8;
 
-if (args.Contains("--env"))
-{
-    PrintEnvironment();
-    return 0;
-}
+if (args.Contains("--env")) { PrintEnvironment(); return 0; }
+// Лабораторна 8: асинхронний імпорт каталогу (top-level await, Ctrl+C, таймаут)
+if (args.FirstOrDefault(a => !a.StartsWith("--")) == "import-catalog")
+    return await RunImportAsync(args);
 
 if (args.Contains("--domain"))
 {
@@ -629,7 +629,7 @@ static void RunDomainScenarios()
         {
             int activeLoans = openLoans.Count(l => l.Status == LoanStatus.Open);
             if (activeLoans >= 5)
-                throw new InvalidOperationException(
+                throw new DomainException(
                     $"Читач {readerId} має {activeLoans} відкритих видач, " +
                     $"максимально дозволено 5. Спочатку поверніть хоча б один примірник.");
 
@@ -659,7 +659,7 @@ static void RunDomainScenarios()
     Console.WriteLine();
     Console.WriteLine("  ℹ Перевірка допустимих переходів виконується в методі Loan.Close()");
     Console.WriteLine("    через switch expression: Open → Closed (дозволено),");
-    Console.WriteLine("    Closed → Closed (InvalidOperationException).");
+    Console.WriteLine("    Closed → Closed (DomainException, з ЛР8).");
 }
 
 static void PrintBooks(ImportResult<BookDto> result)
@@ -711,4 +711,100 @@ static void PrintEnvironment()
     Console.WriteLine($"RID (from .NET): {report.ReportedRid}");
     Console.WriteLine($"Directory      : {report.BaseDirectory}");
     Console.WriteLine($"Build Note     : {EnvironmentInfo.GetBuildNote()}");
+}
+
+static async Task<int> RunImportAsync(string[] args)
+{
+    string[] positional = Array.FindAll(args, a => !a.StartsWith("--"));
+    string dataPath = positional.Length > 1 ? positional[1] : Path.Combine("data", "editions.json");
+    int? timeoutMs = IntOption(args, "--timeout");
+    int delayMs = IntOption(args, "--delay") ?? 0;
+    bool stream = args.Contains("--stream") || delayMs > 0;
+    int? bigCount = args.Any(a => a == "--big" || a.StartsWith("--big=")) ? IntOption(args, "--big") ?? 300_000 : null;
+
+    // великий файл завжди імпортуємо в пам'ять: FileBookStore перезаписує JSON після кожного Add
+    IBookStore store = bigCount is null ? StoreFactory.Create(args) : new InMemoryBookStore(SampleData.BookCopies());
+    var service = new LendingService(store);
+    var importer = new JsonCatalogImporter();
+    var progress = new ConsolePercentProgress();
+    int before = store.List().Count;
+
+    Console.WriteLine($"Сховище: {store.GetType().Name}, примірників до імпорту: {before}");
+    Console.WriteLine($"Режим: {(stream ? "потоковий (IAsyncEnumerable)" : "списком (LoadAsync)")}" +
+                      $"{(timeoutMs is { } t ? $", таймаут {t} мс" : "")}{(delayMs > 0 ? $", затримка {delayMs} мс/запис" : "")}");
+    Console.WriteLine("Ctrl+C — скасувати імпорт.");
+
+    using var cts = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+    // для демонстрації таймауту без --timeout: cts.CancelAfter(TimeSpan.FromSeconds(2));
+
+    string? tempFile = null;
+    try
+    {
+        if (bigCount is { } count)
+        {
+            tempFile = await ImportDemo.WriteBigCatalogAsync(count, cts.Token);
+            dataPath = tempFile;
+            Console.WriteLine($"Згенеровано тимчасовий файл на {count:N0} записів: {tempFile}");
+        }
+        Console.WriteLine($"Файл: {dataPath}");
+        Console.WriteLine();
+
+        Func<CancellationToken, Task<int>> import = stream
+            ? token => service.ImportStreamAsync(
+                  ImportDemo.Throttle(importer.StreamAsync(dataPath, token), TimeSpan.FromMilliseconds(delayMs), token), token)
+            : token => service.ImportAsync(importer, dataPath, progress, token);
+
+        int added = timeoutMs is { } ms
+            ? await TimeoutRunner.RunAsync(import, TimeSpan.FromMilliseconds(ms), cts.Token)   // зв'язані токени
+            : await import(cts.Token);
+
+        progress.Finish();
+        Console.WriteLine($"Імпортовано записів: {added}");
+        Console.WriteLine($"Примірників у сховищі: {store.List().Count}");
+        return 0;
+    }
+    catch (OperationCanceledException ex)          // першим: скасування — не збій
+    {
+        progress.Finish();
+        Console.WriteLine(ex.InnerException is TimeoutException timeout
+            ? $"Імпорт скасовано: {timeout.Message}."
+            : "Імпорт скасовано.");
+        Console.WriteLine($"  Додано до скасування: {store.List().Count - before}");
+        return 2;
+    }
+    catch (DomainException ex)
+    {
+        progress.Finish();
+        Console.WriteLine($"Дані відхилено: {ex.Message}");
+        Console.WriteLine($"  Додано до помилки: {store.List().Count - before}");
+        return 3;
+    }
+    catch (FileNotFoundException)
+    {
+        Console.WriteLine($"Файл не знайдено: {Path.GetFullPath(dataPath)}");
+        return 1;
+    }
+    catch (StorageException ex)
+    {
+        progress.Finish();
+        Console.WriteLine($"Файл пошкоджено: {ex.Message}");
+        Console.WriteLine($"  Причина ({ex.InnerException?.GetType().Name}): {ex.InnerException?.Message}");
+        return 4;
+    }
+    catch (IOException ex)
+    {
+        Console.WriteLine($"Помилка вводу-виводу: {ex.Message}");
+        return 5;
+    }
+    finally
+    {
+        if (tempFile is not null) File.Delete(tempFile);
+    }
+}
+
+static int? IntOption(string[] args, string name)
+{
+    string? raw = args.FirstOrDefault(a => a.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
+    return int.TryParse(raw, out int value) && value >= 0 ? value : null;
 }
