@@ -5,11 +5,6 @@ using Core.Domain;
 using Core.Dto;
 
 namespace Core.Storage;
-
-/// <summary>
-/// Імпорт каталогу видань із JSON-масиву BookCopyDto.
-/// Справжній асинхронний ввід-вивід: FileStream(useAsync: true) + DeserializeAsync, без Task.Run.
-/// </summary>
 public sealed class JsonCatalogImporter : ICatalogImporter, ICatalogStreamImporter
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
@@ -84,14 +79,8 @@ public sealed class JsonCatalogImporter : ICatalogImporter, ICatalogStreamImport
         catch (ArgumentException ex)   // інваріант BookCopy.Create → бізнес-помилка даних із номером запису
         {
             string id = string.IsNullOrWhiteSpace(dto.Id) ? "" : $" (id {dto.Id})";
-            throw new DomainException($"Запис {number}{id}: {Describe(ex)}", ex);
+            throw new DomainException($"Запис {number}{id}: {CatalogJson.Describe(ex)}", ex);
         }
-    }
-
-    private static string Describe(ArgumentException ex)
-    {
-        string text = ex.Message.Split('\n')[0].TrimEnd();
-        return ex.ParamName is { } p ? text.Replace($" (Parameter '{p}')", "") : text;
     }
 
     private static StorageException BadJson(string path, JsonException ex) =>

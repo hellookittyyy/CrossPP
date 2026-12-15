@@ -3,7 +3,6 @@ using Core.Reports;
 
 namespace Core.Tests;
 
-/// <summary>Звіти тижня 7 — чисті функції: вхід IEnumerable, вихід DTO, без сховища.</summary>
 public class ReportServiceTests
 {
     [Theory]   // 5) один звіт на кількох наборах вхідних даних

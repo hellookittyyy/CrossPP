@@ -1,6 +1,8 @@
 using System.Text;
 using Cli;
+using Cli.Configuration;
 using Cli.Import;
+using Cli.Logging;
 using Cli.Notifications;
 using Core;
 using Core.Abstractions;
@@ -14,10 +16,46 @@ using Core.Storage;
 
 Console.OutputEncoding = Encoding.UTF8;
 
+// Лабораторна 9: конфігурація збирається один раз, у Composition Root
+AppSettings settings;
+try
+{
+    settings = AppConfig.Load(args);
+}
+catch (Exception ex) when (ex is FileNotFoundException or InvalidDataException or FormatException
+                               or InvalidOperationException or ConfigurationValidationException
+                               or IOException or UnauthorizedAccessException)
+{
+    Console.Error.WriteLine($"Помилка конфігурації: {ex.Message}");
+    if (ex.InnerException is { } inner) Console.Error.WriteLine($"  Причина: {inner.Message}");
+    return 10;
+}
+var log = new ConsoleLog(settings.Options.Logging.Level);
+log.Debug($"Профіль: {settings.EnvironmentName} (appsettings.{settings.EnvironmentName}.json " +
+          $"{(settings.EnvironmentFileFound ? "підключено" : "не знайдено")}), журнал: {log.Minimum}");
+if (!settings.EnvironmentFileFound)
+    log.Warn($"Файл appsettings.{settings.EnvironmentName}.json відсутній — діють лише базові налаштування.");
+log.Debug($"Базовий каталог даних: {settings.BaseDirectory}");
+log.Debug($"Файл даних: {settings.DataFile}" +
+          (settings.DataPathOverride is null ? "" : $" ({AppConfig.DataPathVariable}={settings.DataPathOverride})"));
+log.Debug(settings.ApiKeyStatus);
+
 if (args.Contains("--env")) { PrintEnvironment(); return 0; }
 // Лабораторна 8: асинхронний імпорт каталогу (top-level await, Ctrl+C, таймаут)
-if (args.FirstOrDefault(a => !a.StartsWith("--")) == "import-catalog")
-    return await RunImportAsync(args);
+string? command = args.FirstOrDefault(a => !a.StartsWith("--"));
+if (command == "import-catalog")
+    return await RunImportAsync(args, settings);
+
+// Лабораторна 9: конфігурація, експорт та імпорт усієї колекції в JSON
+switch (command)
+{
+    case "config": return Lab09.ShowConfig(settings);
+    case "export": return Lab09.Export(settings, log, args);
+    case "export-editions": return Lab09.ExportEditions(settings, log, args);
+    case "import": return Lab09.Import(settings, log, args);
+    case "issue": return Lab09.Issue(settings, log, args);
+    case "return": return Lab09.Return(settings, log, args);
+}
 
 if (args.Contains("--domain"))
 {
@@ -27,12 +65,12 @@ if (args.Contains("--domain"))
 
 if (args.Contains("--events"))
 {
-    RunEventScenarios(args);
+    RunEventScenarios(args, settings);
     return 0;
 }
 
 if (args.Contains("--reports") || args.Any(a => a.StartsWith("report", StringComparison.Ordinal)))
-    return RunReports(args);
+    return RunReports(args, settings);
 
 bool mixed = args.Contains("--mixed");
 string[] positional = Array.FindAll(args, a => !a.StartsWith("--"));
@@ -43,12 +81,12 @@ bool hasDataFile = positional.Length > 0 &&
 if (mixed || hasDataFile || args.Contains("--import"))
 {
     string path = positional.Length > 0
-        ? positional[0]
-        : Path.Combine("data", mixed ? "mixed.csv" : "sample.csv");
+        ? StoreFactory.ResolveInput(positional[0])
+        : StoreFactory.Sample(mixed ? "mixed.csv" : "sample.csv");
 
     if (!File.Exists(path))
     {
-        Console.WriteLine($"Файл не знайдено: {Path.GetFullPath(path)}");
+        Console.WriteLine($"Файл не знайдено: {path}");
         return 1;
     }
 
@@ -75,13 +113,13 @@ if (mixed || hasDataFile || args.Contains("--import"))
     return 0;
 }
 
-RunStoreScenarios(args);
+RunStoreScenarios(args, settings);
 return 0;
 
-static int RunReports(string[] args)
+static int RunReports(string[] args, AppSettings settings)
 {
     bool empty = args.Contains("--empty");
-    IBookStore store = empty ? new InMemoryBookStore() : StoreFactory.Create(args);
+    IBookStore store = empty ? new InMemoryBookStore() : StoreFactory.Create(args, settings.DataFile);
     var service = new LendingService(store);
     var today = DateTime.Today;
     IReadOnlyList<Loan> loans = empty ? [] : SampleData.Loans(today);
@@ -206,17 +244,17 @@ static void PrintGroups(IReadOnlyList<GroupSummary> groups) =>
 static string Fit(string text, int width) =>
     text.Length <= width ? text : string.Concat(text.AsSpan(0, width - 1), "…");
 
-static void RunEventScenarios(string[] args)
+static void RunEventScenarios(string[] args, AppSettings settings)
 {
     Console.WriteLine("╔══════════════════════════════════════════════════════════╗");
     Console.WriteLine("║   ЛАБОРАТОРНА 6 — Доменні події, Action/Func, лямбди     ║");
     Console.WriteLine("╚══════════════════════════════════════════════════════════╝");
     Console.WriteLine();
 
-    IBookStore store = StoreFactory.Create(args);
+    IBookStore store = StoreFactory.Create(args, settings.DataFile);
     var service = new LendingService(store);
     var today = DateOnly.FromDateTime(DateTime.Today);
-    var dueDate = today.AddDays(14);
+    var dueDate = today.AddDays(settings.Options.Library.LoanDays);   // Library:LoanDays
 
     var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
     Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
@@ -347,7 +385,7 @@ static void RunEventScenarios(string[] args)
 
     Console.WriteLine("=== Додаткове 2: Action<string> у методі імпорту ===");
     Console.WriteLine();
-    string csvPath = Path.Combine("data", "sample.csv");
+    string csvPath = StoreFactory.Sample("sample.csv");
     if (File.Exists(csvPath))
     {
         int skipped = 0;
@@ -360,11 +398,11 @@ static void RunEventScenarios(string[] args)
     }
     else
     {
-        Console.WriteLine($"  Файл не знайдено: {Path.GetFullPath(csvPath)} (запускайте з кореня репозиторію)");
+        Console.WriteLine($"  Файл не знайдено: {csvPath}");
     }
 }
 
-static void RunStoreScenarios(string[] args)
+static void RunStoreScenarios(string[] args, AppSettings settings)
 {
     Console.WriteLine("╔══════════════════════════════════════════════════════════╗");
     Console.WriteLine("║   ЛАБОРАТОРНА 5 — Сховище + Сервіс: Бібліотека           ║");
@@ -372,14 +410,14 @@ static void RunStoreScenarios(string[] args)
     Console.WriteLine();
 
     bool useFile = args.Contains("--file");
-    string dataPath = StoreFactory.DataPath();
+    string dataPath = settings.DataFile;
 
     IBookStore store = useFile
         ? new FileBookStore(dataPath)
         : new InMemoryBookStore(SampleData.BookCopies());
 
     var service = new LendingService(store);
-    var dueDate = DateOnly.FromDateTime(DateTime.Today).AddDays(14);
+    var dueDate = DateOnly.FromDateTime(DateTime.Today).AddDays(settings.Options.Library.LoanDays);
 
     Console.WriteLine($"Сховище: {store.GetType().Name}");
     if (useFile)
@@ -463,8 +501,8 @@ static void RunStoreScenarios(string[] args)
     Console.WriteLine();
 
     Console.WriteLine("3. Фабрика StoreFactory.Create(args):");
-    Console.WriteLine($"   • без --file → {StoreFactory.Create([]).GetType().Name}");
-    Console.WriteLine($"   • з --file   → {StoreFactory.Create(["--file"]).GetType().Name}");
+    Console.WriteLine($"   • без --file → {StoreFactory.Create([], dataPath).GetType().Name}");
+    Console.WriteLine($"   • з --file   → {StoreFactory.Create(["--file"], dataPath).GetType().Name}");
 }
 
 static void TryDo(string title, Action action)
@@ -713,17 +751,17 @@ static void PrintEnvironment()
     Console.WriteLine($"Build Note     : {EnvironmentInfo.GetBuildNote()}");
 }
 
-static async Task<int> RunImportAsync(string[] args)
+static async Task<int> RunImportAsync(string[] args, AppSettings settings)
 {
     string[] positional = Array.FindAll(args, a => !a.StartsWith("--"));
-    string dataPath = positional.Length > 1 ? positional[1] : Path.Combine("data", "editions.json");
+    string dataPath = positional.Length > 1 ? StoreFactory.ResolveInput(positional[1]) : StoreFactory.Sample("editions.json");
     int? timeoutMs = IntOption(args, "--timeout");
     int delayMs = IntOption(args, "--delay") ?? 0;
     bool stream = args.Contains("--stream") || delayMs > 0;
     int? bigCount = args.Any(a => a == "--big" || a.StartsWith("--big=")) ? IntOption(args, "--big") ?? 300_000 : null;
 
     // великий файл завжди імпортуємо в пам'ять: FileBookStore перезаписує JSON після кожного Add
-    IBookStore store = bigCount is null ? StoreFactory.Create(args) : new InMemoryBookStore(SampleData.BookCopies());
+    IBookStore store = bigCount is null ? StoreFactory.Create(args, settings.DataFile) : new InMemoryBookStore(SampleData.BookCopies());
     var service = new LendingService(store);
     var importer = new JsonCatalogImporter();
     var progress = new ConsolePercentProgress();
@@ -736,7 +774,6 @@ static async Task<int> RunImportAsync(string[] args)
 
     using var cts = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-    // для демонстрації таймауту без --timeout: cts.CancelAfter(TimeSpan.FromSeconds(2));
 
     string? tempFile = null;
     try

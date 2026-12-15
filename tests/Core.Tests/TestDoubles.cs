@@ -3,7 +3,6 @@ using Core.Domain;
 
 namespace Core.Tests;
 
-/// <summary>Імпортер у пам'яті: повертає готовий список, диск не чіпає.</summary>
 internal sealed class FakeImporter(IReadOnlyList<BookCopy> items) : ICatalogImporter
 {
     public int Calls { get; private set; }

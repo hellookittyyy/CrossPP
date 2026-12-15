@@ -5,7 +5,6 @@ using Core.Storage;
 
 namespace Core.Tests;
 
-/// <summary>Асинхронний імпорт, скасування, доменні та технічні помилки (тиждень 8).</summary>
 public class ImportTests
 {
     private const string ValidJson = """

@@ -4,7 +4,6 @@ using Core.Storage;
 
 namespace Core.Tests;
 
-/// <summary>Інваріанти сервісу і подія Changed (тижні 5–6). Сховище — InMemoryBookStore, без диска і консолі.</summary>
 public class LendingServiceTests
 {
     private static readonly DateOnly DueDate = DateOnly.FromDateTime(DateTime.Today).AddDays(14);

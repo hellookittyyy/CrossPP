@@ -70,11 +70,6 @@ public sealed class LendingService(IBookStore store, INotificationSink? sink = n
     public Task<int> ImportAsync(ICatalogImporter importer, string path, CancellationToken ct = default) =>
         ImportAsync(importer, path, progress: null, ct);
 
-    /// <summary>
-    /// Імпортер приходить параметром (ручний DI, тиждень 5); подія Changed піднімається
-    /// для кожного доданого запису (тиждень 6). Записи з уже наявним id пропускаються —
-    /// повторний імпорт того самого файлу нічого не дублює. progress отримує відсотки 0–100.
-    /// </summary>
     public async Task<int> ImportAsync(ICatalogImporter importer, string path,
                                        IProgress<int>? progress, CancellationToken ct = default)
     {
@@ -111,6 +106,21 @@ public sealed class LendingService(IBookStore store, INotificationSink? sink = n
             ct.ThrowIfCancellationRequested();
             if (TryAddImported(item)) added++;
         }
+        return added;
+    }
+
+    // ---- Лабораторна 9: імпорт усієї колекції з JSON (синхронно, той самий IBookStore) ----
+
+    /// <summary>
+    /// Додає вже перевірену колекцію (CatalogJson.Read валідує всі записи до першого Add).
+    /// Наявні id пропускаються — повторний імпорт того самого файлу нічого не дублює.
+    /// </summary>
+    public int ImportCollection(IEnumerable<BookCopy> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var added = 0;
+        foreach (var item in items)
+            if (TryAddImported(item)) added++;
         return added;
     }
 

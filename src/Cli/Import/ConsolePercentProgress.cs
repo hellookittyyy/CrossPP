@@ -1,11 +1,4 @@
 namespace Cli.Import;
-
-/// <summary>
-/// Додаткове завдання 3: підписник IProgress&lt;int&gt;, що малює відсотки в одному рядку.
-/// Свідомо не Progress&lt;T&gt;: у консолі без SynchronizationContext він викликає обробник
-/// у пулі потоків асинхронно, і «100%» могло б надрукуватися вже після «Імпортовано записів».
-/// Тут Report виконується синхронно в потоці імпорту — порядок рядків гарантований.
-/// </summary>
 public sealed class ConsolePercentProgress : IProgress<int>
 {
     private const int Width = 30;

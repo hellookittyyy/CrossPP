@@ -482,5 +482,10 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
-# Runtime store file for Lab 5
-data/catalog.json
+# Lab 9: каталог даних створюється у рантаймі (типово bin/.../data, або CROSSAPP_DATA_PATH)
+data/
+**/data/catalog.json
+**/data/editions-summary.json
+# секрети — лише в user-secrets / змінних середовища, ніколи в репозиторії
+secrets.json
+appsettings.*.local.json
