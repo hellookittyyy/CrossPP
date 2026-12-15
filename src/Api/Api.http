@@ -1,0 +1,116 @@
+### CrossApp Library API — ЛР10
+### Запуск: dotnet run --project src/Api --urls http://localhost:5080
+### Rider / VS Code (REST Client) / Visual Studio: виконувати запити по черзі зверху вниз.
+### Запити 3–7 — цикл create-read-update-delete; id береться з відповіді POST автоматично (@bookId).
+
+@baseUrl = http://localhost:5080
+@isbn = 978-617-12-0001-5
+
+### 0. Чи живий сервіс
+GET {{baseUrl}}/health
+
+### 1. Список (перша сторінка, 20 записів): { items, total, page, pageSize }
+GET {{baseUrl}}/api/books
+
+### 2. Варіант «Бібліотека»: фільтр за автором + пагінація і пошук (додаткове 1)
+GET {{baseUrl}}/api/books?author=%D0%9A%D0%BE%D1%86%D1%8E%D0%B1%D0%B8%D0%BD%D1%81%D1%8C%D0%BA%D0%B8%D0%B9&page=1&pageSize=2
+
+###
+GET {{baseUrl}}/api/books?search=%D1%81%D0%BE%D0%B1%D0%BE%D1%80
+
+### 3. CREATE → 201 Created + Location: /api/books/{id}
+# @name createBook
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "isbn": "{{isbn}}",
+  "title": "Intermezzo (нове видання)",
+  "author": "Михайло Коцюбинський",
+  "year": 2021,
+  "copies": 3
+}
+
+###
+@bookId = {{createBook.response.body.$.id}}
+
+### 4. READ → 200
+GET {{baseUrl}}/api/books/{{bookId}}
+
+### 5. UPDATE (повна заміна) → 200 з новим станом; повтор дає той самий результат (ідемпотентність)
+PUT {{baseUrl}}/api/books/{{bookId}}
+Content-Type: application/json
+
+{
+  "isbn": "{{isbn}}",
+  "title": "Intermezzo. Вибрані новели",
+  "author": "Михайло Коцюбинський",
+  "year": 2022,
+  "copies": 5
+}
+
+### 6. UPDATE з порожньою назвою → 400 ValidationProblem, errors.Title
+PUT {{baseUrl}}/api/books/{{bookId}}
+Content-Type: application/json
+
+{
+  "isbn": "{{isbn}}",
+  "title": "",
+  "author": "Михайло Коцюбинський",
+  "year": 2022,
+  "copies": 5
+}
+
+### 7. DELETE → 204 No Content
+DELETE {{baseUrl}}/api/books/{{bookId}}
+
+### 8. READ після DELETE → 404 Not Found (ProblemDetails)
+GET {{baseUrl}}/api/books/{{bookId}}
+
+### 9. Повторний DELETE → 404
+DELETE {{baseUrl}}/api/books/{{bookId}}
+
+### ---------- Помилки ----------
+
+### 10. Валідація: кілька полів одразу → 400, errors: Isbn, Author, Year, Copies
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{ "isbn": "", "title": "X", "author": "", "year": 3000, "copies": -1 }
+
+### 11. Порожнє тіло → 400 (не 500)
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+### 12. Поле неправильного типу "year":"abc" → 400 (не 500), detail вказує поле $.year
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{ "isbn": "978-617-12-0002-2", "title": "T", "author": "A", "year": "abc", "copies": 1 }
+
+### 13. Без Content-Type: application/json → 415
+POST {{baseUrl}}/api/books
+
+{ "isbn": "978-617-12-0002-2" }
+
+### 14. ISBN, що вже є в каталозі («Кобзар», b-001) → 409 Conflict (DomainException, додаткове 3)
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{ "isbn": "978-966-97166-0-2", "title": "Кобзар", "author": "Тарас Шевченко", "year": 1840, "copies": 1 }
+
+### 15. Некоректна пагінація → 400 з errors.page / errors.pageSize
+GET {{baseUrl}}/api/books?page=0&pageSize=500
+
+### 16. Нечисловий page → 400
+GET {{baseUrl}}/api/books?page=abc
+
+### 17. Неіснуючий id → 404
+GET {{baseUrl}}/api/books/does-not-exist
+
+### ---------- Документація (лише Development) ----------
+
+### OpenAPI-документ
+GET {{baseUrl}}/openapi/v1.json
+
+### Scalar UI — відкрити в браузері: http://localhost:5080/scalar/v1

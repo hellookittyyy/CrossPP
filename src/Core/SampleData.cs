@@ -54,6 +54,20 @@ public static class SampleData
         ];
     }
 
+    /// <summary>
+    /// Початковий каталог видань для Api (ЛР10): ті самі книги, що й у <see cref="BookCopies"/>,
+    /// згруповані за ISBN; Copies — кількість примірників. Id стабільні (b-001…), щоб їх можна
+    /// було використовувати в Api.http і README.
+    /// </summary>
+    public static IReadOnlyList<Book> Books() =>
+        BookCopies()
+            .GroupBy(c => c.Isbn)
+            .Select(g => (First: g.First(), Copies: g.Count()))
+            .OrderBy(x => x.First.Id, StringComparer.Ordinal)
+            .Select((x, i) => Book.Create($"b-{i + 1:D3}", x.First.Isbn, x.First.Title!,
+                                          x.First.Author!, x.First.Year!.Value, x.Copies))
+            .ToList();
+
     public static IReadOnlyList<BookCopy> Generate(int count, int seed = 7)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);

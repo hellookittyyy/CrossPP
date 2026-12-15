@@ -15,6 +15,8 @@ dotnet run --project src/Cli -- report-all        # лабораторна 7 (у
 dotnet run --project src/Cli -- import-catalog    # лабораторна 8 (async-імпорт)
 dotnet run --project src/Cli -- export            # лабораторна 9 (експорт колекції в JSON)
 dotnet run --project src/Cli -- config            # лабораторна 9 (ефективна конфігурація)
+dotnet run --project src/Api                      # лабораторна 10: HTTP API на http://localhost:5080 (Scalar: /scalar/v1)
+dotnet test                                       # Core.Tests + Api.Tests
 ```
 > З лабораторної 9 демо-файли лежать у `samples/` (копіюються в `bin/.../samples`), а `data/` створюється під час запуску і ігнорується git. Старі команди на кшталт `-- data/sample.csv` працюють і далі: якщо файлу немає відносно поточного каталогу, береться однойменний файл із `samples/`.
 **Середовище:** .NET SDK 10.0, macOS
@@ -367,40 +369,6 @@ tests/Core.Tests/                    (НОВЕ: xUnit, посилається л
 data/editions.json, editions-broken.json, editions-malformed.json   (НОВЕ: дані для демо в Cli, тести їх не читають)
 ```
 
-### Звіт
-
-$ dotnet test
-Passed!  - Failed:     0, Passed:    31, Skipped:     0, Total:    31, Duration: 151 ms - Core.Tests.dll (net10.0)
-
-$ dotnet run --project src/Cli -- import-catalog
-Сховище: InMemoryBookStore, примірників до імпорту: 20
-Режим: списком (LoadAsync)
-  Імпорт: [##############################] 100%
-Імпортовано записів: 17
-Примірників у сховищі: 37
-
-$ dotnet run --project src/Cli -- import-catalog --delay=400      (Ctrl+C після 5-го запису)
-  ← запис   5: E-005 [978-617-12-0412-1] «Музей покинутих секретів», Оксана Забужко — в наявності
-Імпорт скасовано.
-  Додано до скасування: 5
-
-$ dotnet run --project src/Cli -- import-catalog --stream --delay=300 --timeout=1000
-  ← запис   3: E-003 [978-617-679-512-3] «Солодка Даруся», Марія Матіос — видано
-Імпорт скасовано: перевищено таймаут 1 с.
-  Додано до скасування: 3
-
-$ dotnet run --project src/Cli -- import-catalog --big=400000 --timeout=150
-Імпорт скасовано: перевищено таймаут 0,15 с.
-  Додано до скасування: 0
-
-$ dotnet run --project src/Cli -- import-catalog data/editions-broken.json
-Дані відхилено: Запис 4 (id E-004): ISBN не може бути порожнім
-  Додано до помилки: 0
-
-$ dotnet run --project src/Cli -- import-catalog data/editions-malformed.json
-Файл пошкоджено: Файл editions-malformed.json не є коректним JSON-масивом примірників (рядок 3, позиція 127).
-  Причина (JsonException): The JSON value could not be converted to Core.Dto.BookCopyDto. Path: $[1].year | LineNumber: 2 | BytePositionInLine: 127.
-
 
 ## Лабораторна 9 – Шляхи, JSON, конфігурація, Secrets
 
@@ -413,7 +381,7 @@ $ dotnet run --project src/Cli -- import-catalog data/editions-malformed.json
 | 4 | Перевизначення змінними `CROSSAPP_*` і окремо проста `CROSSAPP_DATA_PATH` | `AppConfig.Load` |
 | 5 | `FileBookStore`: шлях із конфігурації, camelCase JSON із `BookCopyDto` (id, isbn, isIssued, title, author, genre, year), запис `.tmp` + `File.Move` | `src/Core/Storage/FileBookStore.cs`, `CatalogJson.cs` |
 | 6 | Secret читається як `config["Integration:ApiKey"]`, друкується лише «присутній, довжина N» | `AppSettings.ApiKeyStatus` |
-| 7 | Запуск з кореня solution і з `src/Cli` дає той самий файл (`AppContext.BaseDirectory`) | див. звіт нижче |
+| 7 | Запуск з кореня solution і з `src/Cli` дає той самий файл (`AppContext.BaseDirectory`) | `StoreFactory`, `AppConfig` |
 | 8 | README: профілі, таблиця ключів, приклади для PowerShell і bash | цей розділ |
 
 Додатково:
@@ -528,59 +496,109 @@ tests/Core.Tests/StorageConfigTests.cs (НОВЕ: 16 тестів)
 data/                                 (створюється у рантаймі, у .gitignore)
 ```
 
-### Звіт
 
-**1. Профілі Development і Production** — див. таблицю «Профілі» вище. Development пише детальний журнал (`dbug:`) і зберігає дані поруч зі збіркою; Production мовчить, крім попереджень, і зберігає дані в системному каталозі користувача, бо каталог застосунку після встановлення може бути лише для читання.
+## Лабораторна 10 – Minimal API: CRUD над Core, валідація, OpenAPI (Scalar)
 
-**2. Path.Combine замість конкатенації** (`src/Core/Configuration/AppOptions.cs`):
-```csharp
-public string ResolveFullPath(string baseDir)
-{
-    var root = Path.IsPathRooted(DataPath) ? DataPath : Path.Combine(baseDir, DataPath);
-    Directory.CreateDirectory(root);
-    return Path.GetFullPath(Path.Combine(root, FileName));
-}
-```
-Конкатенація `baseDir + "\\" + DataPath` жорстко вшиває роздільник Windows: на macOS/Linux вийшло б ім'я файлу з символом `\` всередині замість підкаталогу. `Path.Combine` бере роздільник поточної ОС, не подвоює його, якщо `baseDir` уже закінчується на `/`, і правильно обробляє абсолютний другий аргумент. `Path.GetFullPath` нормалізує `..` та `.`.
+Варіант **«Бібліотека»**: ресурс `/api/books` (isbn, title, author, year, copies) + фільтр `GET /api/books?author=...`.
+`src/Api` — друга точка входу поряд із `src/Cli`; обидві використовують той самий `Core`, а `Core` не посилається на ASP.NET Core
+(`grep -rl AspNetCore src/Core --exclude-dir=obj --exclude-dir=bin` — порожньо).
 
-**3. Вивід до і після зміни CROSSAPP_DATA_PATH** (macOS 26.5, .NET SDK 10.0.401):
-```
-$ dotnet run --project src/Cli -- export
-Файл даних : /Users/hellokitty/Documents/study/kpp/CrossApp/src/Cli/bin/Debug/net10.0/data/catalog.json
-ApiKey: присутній, довжина 13
-Експортовано 38 записів.
-
-$ CROSSAPP_DATA_PATH=/tmp/lab9-data dotnet run --project src/Cli -- export
-Файл даних : /tmp/lab9-data/catalog.json
-ApiKey: присутній, довжина 13
-Експортовано 20 записів.          ← новий каталог створено, порожнє сховище засіяно SampleData
-
-$ cd src/Cli && dotnet run -- export
-Файл даних : /Users/hellokitty/Documents/study/kpp/CrossApp/src/Cli/bin/Debug/net10.0/data/catalog.json   ← той самий файл
-```
-Фрагмент файлу (кирилиця не екранована):
-```json
-[
-  {
-    "id": "C-001",
-    "isbn": "978-966-97166-0-2",
-    "isIssued": true,
-    "title": "Кобзар",
-    "author": "Тарас Шевченко",
-    "genre": "Поезія",
-    "year": 1840
-  },
-```
-user-secrets на macOS: `~/.microsoft/usersecrets/26a2fa21-f7d7-4285-9bb1-29bd8279d3c9/secrets.json`.
-
-**Самоперевірка**
-1. `grep -rnF -e 'C:\' -e '/home/' src` — порожньо. ✔
-2. Запуск з кореня solution і з `src/Cli` — однаковий шлях до файлу даних. ✔
-3. Видалити `data/` → каталог створюється заново (`ResolveFullPath` → `Directory.CreateDirectory`). ✔
-4. Зіпсований JSON → «Файл пошкоджено: Файл сховища … пошкоджено (рядок 2, позиція 0). Виправте або видаліть його…», код виходу 4. ✔
-5. `git status` після `user-secrets set` чистий; у файлі `"title": "Кобзар"`, а не `\u041A…`. ✔
-
+### Запуск і порт
+Порт **5080** зафіксовано у `src/Api/Properties/launchSettings.json` (профіль `http`, `ASPNETCORE_ENVIRONMENT=Development`).
 ```bash
-dotnet build
-dotnet test        # Passed: 47 (31 з ЛР8 + 16 нових)
+dotnet run --project src/Api                                     # профіль http → http://localhost:5080, Development
+dotnet run --project src/Api --urls http://localhost:5080        # те саме явно (команда з методички)
+dotnet run --project src/Api --launch-profile production         # Production: /openapi і /scalar → 404
+```
+| Адреса | Що там |
+|---|---|
+| http://localhost:5080/scalar/v1 | Scalar UI (лише Development) |
+| http://localhost:5080/openapi/v1.json | OpenAPI-документ (лише Development) |
+| http://localhost:5080/health | `{"status":"ok"}` |
+| `src/Api/Api.http` | усі запити: CRUD-цикл (id з POST підставляється автоматично) і всі випадки помилок |
+
+> «Address already in use» — порт зайнятий попереднім запуском: `lsof -i :5080`, зупинити той процес.
+> Каталог при старті засівається `SampleData.Books()` — 16 видань (20 примірників ЛР5, згрупованих за ISBN), id `b-001…b-016`; вимкнути: `--Catalog:SeedSampleData=false`.
+> Сховище в пам'яті: після перезапуску Api каталог повертається до початкового стану.
+
+### Приклади curl
+```bash
+# CREATE → 201 + Location
+curl -i -X POST http://localhost:5080/api/books -H "Content-Type: application/json" \
+  -d '{"isbn":"978-617-12-0001-5","title":"Intermezzo (нове видання)","author":"Михайло Коцюбинський","year":2021,"copies":3}'
+
+# READ (id з відповіді POST)
+curl -i http://localhost:5080/api/books/<id>
+
+# UPDATE — повна заміна
+curl -i -X PUT http://localhost:5080/api/books/<id> -H "Content-Type: application/json" \
+  -d '{"isbn":"978-617-12-0001-5","title":"Intermezzo. Вибрані новели","author":"Михайло Коцюбинський","year":2022,"copies":5}'
+
+# DELETE → 204, потім GET → 404
+curl -i -X DELETE http://localhost:5080/api/books/<id>
+curl -i http://localhost:5080/api/books/<id>
+
+# список: фільтр за автором, пошук, пагінація (кирилицю в URL треба кодувати — -G --data-urlencode)
+curl -s -G http://localhost:5080/api/books --data-urlencode "author=коцюбинський" -d page=1 -d pageSize=2
+curl -s -G http://localhost:5080/api/books --data-urlencode "search=собор"
+
+# помилки
+curl -i -X POST http://localhost:5080/api/books -H "Content-Type: application/json" \
+  -d '{"isbn":"","title":"X","author":"","year":3000,"copies":-1}'                       # 400, errors по полях
+curl -i -X POST http://localhost:5080/api/books -H "Content-Type: application/json"         # порожнє тіло → 400
+curl -i -X POST http://localhost:5080/api/books -H "Content-Type: application/json" \
+  -d '{"isbn":"978-617-12-0002-2","title":"T","author":"A","year":"abc","copies":1}'        # "abc" → 400, не 500
+curl -i -X POST http://localhost:5080/api/books -d '{"isbn":"1"}'                            # без Content-Type → 415
+curl -i -X POST http://localhost:5080/api/books -H "Content-Type: application/json" \
+  -d '{"isbn":"978-966-97166-0-2","title":"Кобзар","author":"Тарас Шевченко","year":1840,"copies":1}'  # ISBN зайнятий → 409
+```
+PowerShell: замість `\` у кінці рядка — `` ` ``, а тіло краще передавати через `Invoke-RestMethod -Method Post -ContentType 'application/json' -Body '{...}'`.
+
+### Що зроблено
+| # | Завдання | Де |
+|---|----------|----|
+| 1 | `src/Api` створено командами `dotnet new web …`, `dotnet sln add`, reference на Core, пакети `Microsoft.AspNetCore.OpenApi 10.*`, `Scalar.AspNetCore 2.*`; Cli не змінювався і працює | `src/Api/Api.csproj`, `CrossApp.slnx` |
+| 2 | П'ять маршрутів `/api/books`: GET список, GET `/{id}`, POST, PUT `/{id}`, DELETE `/{id}` + `?author=` | `src/Api/Endpoints/BookEndpoints.cs` |
+| 3 | Вихідний `BookDto`, вхідний `SaveBookRequest`; доменний `Book` у JSON не віддається (мапінг `ToDto()` в Api) | `src/Api/Contracts/` |
+| 4 | Валідація: обов'язкові рядки, межі довжини (ISBN ≤ 20, назва ≤ 200, автор ≤ 100), формат ISBN (10/13 цифр), рік 1450–поточний, copies 0–10000 → 400 ValidationProblemDetails | `src/Api/Validation/SaveBookRequestValidator.cs` |
+| 5 | OpenAPI (`/openapi/v1.json`) і Scalar (`/scalar/v1`) лише в Development | `Program.cs`, тест `Production_OpenApiAndScalar_AreNotExposed` |
+| 6 | `ICatalogStore` зареєстрований у DI (Singleton) і приходить параметром делегата | `Program.cs`, `BookEndpoints.cs` |
+| 7 | `AddProblemDetails` + `UseExceptionHandler` (+ `UseStatusCodePages`): жодного stack trace, типу винятку чи шляху з диска | `src/Api/ErrorHandling/ExceptionHandlers.cs` |
+| 8 | Порт 5080 у `launchSettings.json` і в README з curl | цей розділ |
+| 9 | `Api.http` заповнено; цикл create-read-update-delete проходить, після DELETE GET → 404 | `src/Api/Api.http`, `tests/Api.Tests` |
+
+**Додаткові завдання (усі 4):**
+1. **Пагінація і пошук** — `GET /api/books?page=1&pageSize=20&search=...&author=...` → `{ items, total, page, pageSize }`; логіка в `Core/Services/CatalogService.cs` (стабільне сортування за назвою, потім за id), `page < 1` або `pageSize ∉ 1..100` → 400 з errors.page / errors.pageSize, `page=abc` → 400.
+2. **FluentValidation 11** — `SaveBookRequestValidator : AbstractValidator<SaveBookRequest>` + узагальнений `ValidationFilter<T> : IEndpointFilter`, підключений через `.AddEndpointFilter<ValidationFilter<SaveBookRequest>>()` до POST і PUT. Обробник маршруту викликається лише з валідним тілом.
+3. **DomainException → 409 Conflict** окремим `DomainExceptionHandler : IExceptionHandler`. Сховище кидає `DomainException`, коли ISBN уже належить іншій книзі (POST або PUT). `ArgumentException` з інваріантів `Book.Create` той самий обробник перетворює на 400.
+4. **Інтеграційні тести** `tests/Api.Tests` на `WebApplicationFactory<Program>` — 32 тести, серед них обов'язковий `Post_Returns201_AndGetByLocationReturns200`.
+
+Понад завдання:
+- Помилки зв'язування (`"year":"abc"`, обірваний JSON, порожнє тіло, масив замість об'єкта, `page=abc`) завжди дають 400 ProblemDetails з нашим текстом і JSON-шляхом поля (`$.year`), однаково в Development і Production (`RouteHandlerOptions.ThrowOnBadRequest = true` + `BadRequestExceptionHandler`).
+- Кожна відповідь-помилка має `instance` (метод + шлях) і `traceId`, за яким деталі шукають у журналі сервера.
+- Кирилиця, апостроф і тире у відповідях не екрануються (`'` → `'`), як і у файлах ЛР9.
+- `.WithOpenApi()` не використано (у .NET 10 застарілий, ASPDEPR002) — описи query-параметрів додає `AddOpenApiOperationTransformer`.
+- Сховище потокобезпечне: тест 200 паралельних POST з одним ISBN — рівно один успішний.
+- 23 нові unit-тести Core (`tests/Core.Tests/CatalogTests.cs`): інваріанти `Book`, сховище (CRUD, дублікати, конкурентність, скасування), `CatalogService` (фільтр, пошук, сторінки).
+
+### Структура після тижня 10
+```
+src/Core/
+  Domain/Book.cs                      (НОВЕ: видання isbn, title, author, year, copies; get-only, фабрика Create з інваріантами)
+  Abstractions/ICatalogStore.cs       (НОВЕ: async-контракт з CancellationToken — під EF Core на тижні 11)
+  Storage/InMemoryCatalogStore.cs     (НОВЕ: потокобезпечне сховище під lock, унікальний ISBN)
+  Services/CatalogService.cs          (НОВЕ: фільтр за автором, пошук, пагінація → PagedResult<Book>)
+  SampleData.cs                       (ЗМІНЕНО: Books() — 16 видань з примірників SampleData)
+src/Api/
+  Program.cs                          (Composition Root: OpenAPI, ProblemDetails, обробники винятків, DI, Scalar)
+  Contracts/BookDto.cs                (BookDto, PagedResponse<T>, HealthResponse, мапінг ToDto)
+  Contracts/SaveBookRequest.cs        (вхідний DTO для POST і PUT)
+  Endpoints/BookEndpoints.cs          (п'ять маршрутів /api/books, TypedResults + Results<...>)
+  Validation/SaveBookRequestValidator.cs, ValidationFilter.cs   (FluentValidation + IEndpointFilter)
+  ErrorHandling/ExceptionHandlers.cs  (400 / 409 / 500 через IExceptionHandler)
+  Properties/launchSettings.json      (порт 5080, профілі http і production)
+  appsettings.json, appsettings.Development.json, Api.http
+src/Cli/                              (без змін, працює)
+tests/Core.Tests/CatalogTests.cs      (НОВЕ: 23 тести)
+tests/Api.Tests/                      (НОВЕ: WebApplicationFactory, 32 тести)
 ```
