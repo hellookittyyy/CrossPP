@@ -4,13 +4,6 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Api.ErrorHandling;
-
-/// <summary>
-/// Додаткове завдання 3: DomainException → 409 Conflict окремим обробником.
-/// Повідомлення доменних винятків пишемо самі й вони призначені користувачу
-/// («Книга з ISBN … уже є в каталозі»), тому їх можна показати в detail.
-/// ArgumentException з фабрики Book.Create (інваріант, який пройшов повз валідатор) → 400.
-/// </summary>
 public sealed class DomainExceptionHandler(IProblemDetailsService problems) : IExceptionHandler
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext http, Exception exception, CancellationToken ct)

@@ -3,14 +3,8 @@ using Core.Domain;
 
 namespace Core.Services;
 
-/// <summary>Сторінка результату: елементи поточної сторінки і загальна кількість після фільтрації.</summary>
 public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Total, int Page, int PageSize);
 
-/// <summary>
-/// Пошук у каталозі: фільтр за автором (варіант «Бібліотека»: GET /api/books?author=...),
-/// повнотекстовий search за назвою / автором / ISBN і пагінація.
-/// Сервіс не знає про HTTP — Api лише перекладає рядок запиту в аргументи.
-/// </summary>
 public sealed class CatalogService(ICatalogStore store)
 {
     public const int DefaultPageSize = 20;

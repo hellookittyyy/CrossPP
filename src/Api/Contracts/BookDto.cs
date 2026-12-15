@@ -1,12 +1,6 @@
 using Core.Domain;
 
 namespace Api.Contracts;
-
-/// <summary>
-/// Вихідний DTO — зафіксований HTTP-контракт для curl, Scalar і Blazor-клієнта (тиждень 12).
-/// JSON: {"id","isbn","title","author","year","copies"} (camelCase).
-/// Доменна сутність <see cref="Book"/> у JSON не потрапляє ніколи.
-/// </summary>
 public sealed record BookDto(string Id, string Isbn, string Title, string Author, int Year, int Copies);
 
 /// <summary>Сторінка списку: {"items":[...],"total":N,"page":1,"pageSize":20}.</summary>

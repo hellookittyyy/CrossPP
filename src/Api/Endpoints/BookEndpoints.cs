@@ -7,13 +7,6 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.OpenApi;
 
 namespace Api.Endpoints;
-
-/// <summary>
-/// П'ять CRUD-маршрутів варіанта «Бібліотека» під /api/books.
-/// Сховище (ICatalogStore) і сервіс приходять параметрами делегата з DI, а не через статичне поле.
-/// Results&lt;...&gt; перелічує всі можливі відповіді — компілятор перевіряє, що інших немає,
-/// а OpenAPI бачить їх без ручних атрибутів.
-/// </summary>
 public static class BookEndpoints
 {
     public const string GetByIdRoute = "GetBookById";

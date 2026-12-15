@@ -3,13 +3,6 @@ using Core.Domain;
 using FluentValidation;
 
 namespace Api.Validation;
-
-/// <summary>
-/// Правила вхідного DTO (додаткове завдання 2: FluentValidation замість ручного TryValidate).
-/// Межі беруться з констант доменної сутності, тож Api і Core не розходяться.
-/// Ключі словника помилок — імена властивостей DTO (Isbn, Title, ...), як у прикладі методички;
-/// Blazor-форма покаже їх біля відповідних полів.
-/// </summary>
 public sealed class SaveBookRequestValidator : AbstractValidator<SaveBookRequest>
 {
     public SaveBookRequestValidator()

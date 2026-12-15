@@ -1,11 +1,4 @@
 namespace Core.Domain;
-
-/// <summary>
-/// Видання в каталозі бібліотеки (варіант «Бібліотека», ЛР10): isbn, title, author, year, copies.
-/// На відміну від <see cref="BookCopy"/> (один фізичний примірник), Book описує позицію каталогу
-/// і кількість її примірників. Усі властивості get-only: PUT створює новий валідний екземпляр
-/// з тим самим Id, а не мутує наявний.
-/// </summary>
 public sealed class Book
 {
     public const int IsbnMaxLength = 20;

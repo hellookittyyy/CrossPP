@@ -5,8 +5,6 @@ using System.Text.Json;
 using Api.Contracts;
 
 namespace Api.Tests;
-
-/// <summary>Інтеграційні тести на WebApplicationFactory (додаткове завдання 4).</summary>
 public sealed class BookEndpointsTests : IDisposable
 {
     private readonly ApiFactory _factory = new();
@@ -20,7 +18,6 @@ public sealed class BookEndpointsTests : IDisposable
         _factory.Dispose();
     }
 
-    // ---------- обов'язковий сценарій додаткового завдання 4 ----------
 
     [Fact]
     public async Task Post_Returns201_AndGetByLocationReturns200()

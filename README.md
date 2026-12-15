@@ -567,11 +567,15 @@ PowerShell: замість `\` у кінці рядка — `` ` ``, а тіло
 | 8 | Порт 5080 у `launchSettings.json` і в README з curl | цей розділ |
 | 9 | `Api.http` заповнено; цикл create-read-update-delete проходить, після DELETE GET → 404 | `src/Api/Api.http`, `tests/Api.Tests` |
 
-**Додаткові завдання (усі 4):**
-1. **Пагінація і пошук** — `GET /api/books?page=1&pageSize=20&search=...&author=...` → `{ items, total, page, pageSize }`; логіка в `Core/Services/CatalogService.cs` (стабільне сортування за назвою, потім за id), `page < 1` або `pageSize ∉ 1..100` → 400 з errors.page / errors.pageSize, `page=abc` → 400.
-2. **FluentValidation 11** — `SaveBookRequestValidator : AbstractValidator<SaveBookRequest>` + узагальнений `ValidationFilter<T> : IEndpointFilter`, підключений через `.AddEndpointFilter<ValidationFilter<SaveBookRequest>>()` до POST і PUT. Обробник маршруту викликається лише з валідним тілом.
-3. **DomainException → 409 Conflict** окремим `DomainExceptionHandler : IExceptionHandler`. Сховище кидає `DomainException`, коли ISBN уже належить іншій книзі (POST або PUT). `ArgumentException` з інваріантів `Book.Create` той самий обробник перетворює на 400.
-4. **Інтеграційні тести** `tests/Api.Tests` на `WebApplicationFactory<Program>` — 32 тести, серед них обов'язковий `Post_Returns201_AndGetByLocationReturns200`.
+### Звіт: додаткові завдання
+Виконано всі 4 пункти з розділу «Додаткове завдання (опційно)».
+
+| # | Завдання | Як зроблено | Перевірка |
+|---|----------|-------------|-----------|
+| 1 | Пагінація `GET /api/books?page=1&pageSize=20&search=...` → `{ items, total }` | `CatalogService.SearchAsync` у Core: фільтр `author`, пошук у назві / авторі / ISBN без урахування регістру, стабільне сортування (назва, потім id), `total` рахується після фільтра. Відповідь `PagedResponse<BookDto>` = `{ items, total, page, pageSize }`. `page < 1`, `pageSize ∉ 1..100` або `page=abc` → 400 | `?page=2&pageSize=5` → 5 книг, `total: 16`; `search=собор` → 1 книга; `page=0&pageSize=500` → 400 з `errors.page` і `errors.pageSize` |
+| 2 | Валідація на FluentValidation через `AddEndpointFilter` | `SaveBookRequestValidator : AbstractValidator<SaveBookRequest>` (межі з констант `Book`, одна помилка на поле) + узагальнений `ValidationFilter<T> : IEndpointFilter` на POST і PUT. З помилками обробник маршруту не викликається | POST `{"isbn":"","title":"X","author":"","year":3000,"copies":-1}` → 400, `errors`: Isbn, Author, Year, Copies |
+| 3 | `DomainException` → 409 окремим обробником винятків | Сховище кидає `DomainException`, якщо ISBN уже зайнятий (POST або PUT). `DomainExceptionHandler : IExceptionHandler` — другий у ланцюжку BadRequest → Domain → Unhandled — віддає 409 ProblemDetails з текстом доменного винятку. У маршрутах немає `try/catch` | POST з ISBN «Кобзаря» → 409, `detail`: «Книга з ISBN 978-966-97166-0-2 уже є в каталозі (id=b-001).» |
+| 4 | Інтеграційний тест на `WebApplicationFactory` (`tests/Api.Tests`) | `ApiFactory : WebApplicationFactory<Program>` (`public partial class Program;` у `Program.cs`), тест `Post_Returns201_AndGetByLocationReturns200`: POST → 201, GET за `Location` → 200 з тим самим DTO. Разом 32 тести: CRUD, 400, 415, 404, 409, пагінація, OpenAPI/Scalar, 500 без деталей | `dotnet test` → Api.Tests 32/32, Core.Tests 70/70 |
 
 Понад завдання:
 - Помилки зв'язування (`"year":"abc"`, обірваний JSON, порожнє тіло, масив замість об'єкта, `page=abc`) завжди дають 400 ProblemDetails з нашим текстом і JSON-шляхом поля (`$.year`), однаково в Development і Production (`RouteHandlerOptions.ThrowOnBadRequest = true` + `BadRequestExceptionHandler`).
